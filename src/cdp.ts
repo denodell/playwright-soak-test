@@ -39,17 +39,10 @@ async function updateLayout(cdp: CDPSession): Promise<void> {
   } catch { }
 }
 
-export async function readMetrics(
-  cdp: CDPSession,
-  options: { gcPasses: number },
-): Promise<SoakMetrics> {
-  await updateLayout(cdp);
+// Chrome 158 sometimes needs up to three more collections to free a React app's last pass.
+export const EXTRA_COLLECTIONS = 3;
 
-  // I found React apps need this garbage collection to happen twice
-  for (let i = 0; i < options.gcPasses; i++) {
-    await cdp.send('HeapProfiler.collectGarbage');
-  }
-
+async function currentMetrics(cdp: CDPSession): Promise<SoakMetrics> {
   const { metrics } = await cdp.send('Performance.getMetrics');
   const read = (name: string): number => metrics.find((m) => m.name === name)?.value ?? 0;
 
@@ -59,6 +52,29 @@ export async function readMetrics(
     listeners: read('JSEventListeners'),
     documents: read('Documents'),
   };
+}
+
+export async function readMetrics(
+  cdp: CDPSession,
+  options: { gcPasses: number; baseline?: SoakMetrics },
+): Promise<SoakMetrics> {
+  await updateLayout(cdp);
+
+  // I found React apps need this garbage collection to happen twice
+  for (let i = 0; i < options.gcPasses; i++) {
+    await cdp.send('HeapProfiler.collectGarbage');
+  }
+
+  let metrics = await currentMetrics(cdp);
+  const { baseline } = options;
+  if (!baseline || options.gcPasses === 0) return metrics;
+
+  for (let i = 0; i < EXTRA_COLLECTIONS; i++) {
+    if (metrics.nodes <= baseline.nodes && metrics.listeners <= baseline.listeners) break;
+    await cdp.send('HeapProfiler.collectGarbage');
+    metrics = await currentMetrics(cdp);
+  }
+  return metrics;
 }
 
 export async function hasExposeGc(page: Page): Promise<boolean> {

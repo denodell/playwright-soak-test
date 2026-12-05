@@ -42,6 +42,42 @@ test.describe('the CDP session', () => {
     expect(cdp.sent.filter((m) => m === 'HeapProfiler.collectGarbage')).toHaveLength(3);
   });
 
+  test.describe('a reading above the baseline', () => {
+    const baseline = { heap: 0, nodes: 60, listeners: 4, documents: 1 };
+    const collections = (cdp: FakeCdp) => cdp.sent.filter((m) => m === 'HeapProfiler.collectGarbage').length;
+    const counts = (...readings: Array<[nodes: number, listeners: number]>) => {
+      let i = 0;
+      return () => {
+        const [Nodes, JSEventListeners] = readings[Math.min(i++, readings.length - 1)]!;
+        return { Nodes, JSEventListeners };
+      };
+    };
+
+    test('collects again until the count is back down', async () => {
+      const cdp = new FakeCdp().metrics(counts([263, 4], [263, 4], [60, 4]));
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline })).nodes).toBe(60);
+      expect(collections(cdp)).toBe(4);
+    });
+
+    test('counts listeners too', async () => {
+      const cdp = new FakeCdp().metrics(counts([60, 5], [60, 4]));
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline })).listeners).toBe(4);
+      expect(collections(cdp)).toBe(3);
+    });
+
+    test('stops after three more collections, since a real leak never comes back down', async () => {
+      const cdp = new FakeCdp().metrics(counts([300, 4]));
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline })).nodes).toBe(300);
+      expect(collections(cdp)).toBe(5);
+    });
+
+    test('gets no extra collections when collection is off', async () => {
+      const cdp = new FakeCdp().metrics(counts([300, 4]));
+      await readMetrics(cdp.asSession(), { gcPasses: 0, baseline });
+      expect(collections(cdp)).toBe(0);
+    });
+  });
+
   test('a layout update that fails does not stop the reading', async () => {
     const cdp = new FakeCdp().metrics(() => ({ Nodes: 7 }));
     cdp.handlers['Runtime.evaluate'] = () => {

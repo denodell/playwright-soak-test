@@ -60,7 +60,10 @@ export interface SoakOptions {
    * the first one is due, so short runs stay quiet. Default 30,000; 0 for silence.
    */
   progressEveryMs?: number;
-  /** Collections forced before each reading. Default 2; the second matters on framework apps. */
+  /**
+   * Collections forced before each reading. Default 2; the second matters on framework apps.
+   * A reading above the baseline gets up to three more.
+   */
   gcPasses?: number;
   /** Passes read individually at the start of the run. Default 25. */
   tracePasses?: number;
