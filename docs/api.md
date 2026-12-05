@@ -16,7 +16,7 @@
 | `SoakLeakError` | Thrown by `soak.run` and `runSoak`. Its `result` property is the full `SoakResult`. |
 | `formatSoakReport(result)` | The report for a `SoakResult` as text. For a leak it's the same text as the `SoakLeakError` message, so you can log a `soak.measure()` result the same way. |
 
-The types are exported too: `Soak`, `SoakAction`, `SoakOptions`, `SoakRunOptions`, `SoakClockOptions`, `SoakResult`, `SoakSample`, `SoakTrend`, `SoakMetrics`, `SoakFailure`, `SoakDiagnosis`, `SoakDiagnoseMode`, `SoakDetachedClass`, `SoakRetainerHop`, `SoakGrowth`, `SoakFixtures` and `SoakTestOptions`.
+The types are exported too: `Soak`, `SoakAction`, `SoakOptions`, `SoakRunOptions`, `SoakClockOptions`, `SoakResult`, `SoakSample`, `SoakTrend`, `SoakMetrics`, `SoakFailure`, `SoakDiagnosis`, `SoakDiagnoseMode`, `SoakDetachedClass`, `SoakRetainerHop`, `SoakSourceLocation`, `SoakGrowth`, `SoakFixtures` and `SoakTestOptions`.
 
 ## The result
 

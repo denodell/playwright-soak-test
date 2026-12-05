@@ -50,6 +50,7 @@ export interface RawHeapSnapshot {
       node_types: Array<string[] | string>;
       edge_fields: string[];
       edge_types: Array<string[] | string>;
+      location_fields?: string[];
     };
     node_count?: number;
     edge_count?: number;
@@ -57,6 +58,15 @@ export interface RawHeapSnapshot {
   nodes: number[];
   edges: number[];
   strings: string[];
+  /** Where each function is defined, on snapshots new enough to record it. */
+  locations?: number[];
+}
+
+/** Where a function is defined in its script, counting lines and columns from 1. */
+export interface SourceLocation {
+  url: string;
+  line: number;
+  column: number;
 }
 
 export interface HeapEdge {
@@ -77,6 +87,9 @@ export interface RetainerStep {
 export const ROOT_NODE = 0;
 
 export const DETACHED_PREFIX = 'Detached ';
+
+/** What a function with no name is called, here and in Chrome's developer tools. */
+export const ANONYMOUS = '(anonymous)';
 
 /** The value the `detachedness` node field carries for a node off the page. */
 export const DETACHED = 2;
@@ -118,6 +131,12 @@ export class HeapSnapshot {
   private readonly edgeNameAt: number;
   private readonly edgeTargetAt: number;
 
+  private readonly locations: number[];
+  private readonly locationFieldCount: number;
+  /** All -1 on snapshots that record no locations. */
+  private readonly locationAt: { object: number; script: number; line: number; column: number };
+  private locationOfNode: Map<number, number> | null = null;
+
   /** First edge ordinal belonging to each node, plus a terminator. */
   private readonly firstEdge: Uint32Array;
 
@@ -152,6 +171,16 @@ export class HeapSnapshot {
     this.edgeNameAt = fieldOffset(meta.edge_fields, 'name_or_index');
     this.edgeTargetAt = fieldOffset(meta.edge_fields, 'to_node');
 
+    const locationFields = meta.location_fields ?? [];
+    this.locations = raw.locations ?? [];
+    this.locationFieldCount = locationFields.length;
+    this.locationAt = {
+      object: locationFields.indexOf('object_index'),
+      script: locationFields.indexOf('script_object_index'),
+      line: locationFields.indexOf('line'),
+      column: locationFields.indexOf('column'),
+    };
+
     this.nodeCount = this.nodes.length / this.nodeFieldCount;
     this.edgeCount = this.edges.length / this.edgeFieldCount;
 
@@ -183,6 +212,28 @@ export class HeapSnapshot {
   nodeDetachedness(node: number): number {
     if (this.nodeDetachedAt < 0) return 0;
     return this.nodes[node * this.nodeFieldCount + this.nodeDetachedAt]!;
+  }
+
+  /** Where a function is defined, or null when the snapshot doesn't say. */
+  nodeLocation(node: number): SourceLocation | null {
+    const at = this.locationAt;
+    if (Math.min(at.object, at.script, at.line, at.column) < 0) return null;
+
+    // Built on first use, since only an unnamed function in a chain needs it.
+    if (!this.locationOfNode) {
+      this.locationOfNode = new Map();
+      for (let i = 0; i < this.locations.length; i += this.locationFieldCount) {
+        this.locationOfNode.set(this.locations[i + at.object]! / this.nodeFieldCount, i);
+      }
+    }
+
+    const i = this.locationOfNode.get(node);
+    if (i === undefined) return null;
+    const script = this.nodeName(this.locations[i + at.script]! / this.nodeFieldCount);
+    const url = /^system \/ Script \/ (.+)$/.exec(script)?.[1];
+    if (!url) return null;
+    // V8 counts from 0. Editors and stack traces count from 1.
+    return { url, line: this.locations[i + at.line]! + 1, column: this.locations[i + at.column]! + 1 };
   }
 
   edgeTypeOf(edge: number): HeapEdgeType {

@@ -137,6 +137,18 @@ export interface SoakRetainerHop {
    * one and `node` is a phrase rather than something from the heap.
    */
   kind?: 'closure' | 'browser' | 'timer';
+  /**
+   * Where the function is defined, on a function with no name, which is usually
+   * one a bundler removed the name from. Absent when the snapshot doesn't say.
+   */
+  location?: SoakSourceLocation;
+}
+
+/** A place in a script, counting lines and columns from 1, as editors and stack traces do. */
+export interface SoakSourceLocation {
+  url: string;
+  line: number;
+  column: number;
 }
 
 /** One class of detached DOM node, and what is keeping an example of it alive. */

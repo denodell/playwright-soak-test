@@ -7,11 +7,12 @@ import {
   percentGrowth,
   sparkline,
 } from './stats.js';
-import { DETACHED_PREFIX } from './heap-snapshot.js';
+import { ANONYMOUS, DETACHED_PREFIX } from './heap-snapshot.js';
 import type {
   SoakDetachedClass,
   SoakResult,
   SoakRetainerHop,
+  SoakSourceLocation,
   SoakTrend,
 } from './types.js';
 
@@ -222,6 +223,8 @@ interface Culprit {
   anchor: Anchor;
   /** The function whose scope keeps it alive, without the `closure` prefix. */
   fn?: string;
+  /** Where `fn` is defined, when it has no name. */
+  fnLocation?: SoakSourceLocation;
   variable?: string;
   /** What that variable is, when it is not the leaked object itself. */
   container?: string;
@@ -241,6 +244,7 @@ function readChain(path: SoakRetainerHop[]): Culprit {
   if (closureAt >= 0) {
     const closure = path[closureAt]!;
     out.fn = closure.node;
+    if (closure.location) out.fnLocation = closure.location;
     if (closure.edge?.type === 'context') out.variable = closure.edge.name;
 
     const next = path[closureAt + 1]?.node;
@@ -274,9 +278,26 @@ function readChain(path: SoakRetainerHop[]): Culprit {
   return out;
 }
 
+/** `onResize()`, or `(anonymous)` as Chrome's developer tools print a function with no name. */
+function functionLabel(name: string): string {
+  return name === ANONYMOUS ? name : `${name}()`;
+}
+
+/** `assets/index-B3f9.js:4:506`, less the origin, which every script on the page shares. */
+function shortLocation({ url, line, column }: SoakSourceLocation): string {
+  return `${url.replace(/^\w+:\/\/[^/]+\//, '')}:${line}:${column}`;
+}
+
+/** Names the function, or says where it is when it has no name. */
+function functionPhrase(fn: string, location: SoakSourceLocation | undefined, callback: boolean): string {
+  if (fn !== ANONYMOUS) return `${callback ? 'Its callback ' : ''}\`${fn}\``;
+  const at = location ? ` at \`${shortLocation(location)}\`` : '';
+  return `${callback ? 'Its callback' : 'An anonymous function'}${at}`;
+}
+
 /** Prints `onResize()` for a closure, and lower-cases `Window`. */
 function hopLabel(hop: SoakRetainerHop, first: boolean): string {
-  if (hop.kind === 'closure') return `${hop.node}()`;
+  if (hop.kind === 'closure') return functionLabel(hop.node);
   if (hop.node === 'Window') {
     return first && hop.edge?.type === 'property' ? `window.${hop.edge.name}` : 'window';
   }
@@ -355,7 +376,8 @@ function allHeldByChrome(result: SoakResult): boolean {
 }
 
 function describeLeak(leak: Leak, result: SoakResult): string[] {
-  const { anchor, fn, variable, container, heldIn, global, listenerTarget } = readChain(leak.path);
+  const { anchor, fn, fnLocation, variable, container, heldIn, global, listenerTarget } =
+    readChain(leak.path);
   const what = nameLeaked(leak.what);
   const collection = container ? COLLECTIONS[container] : undefined;
 
@@ -383,9 +405,10 @@ function describeLeak(leak: Leak, result: SoakResult): string[] {
       + ` ${what} ${leak.what.length > 1 ? 'are' : 'is'} still in it.`;
   } else if (fn && heldIn) {
     // Usually a subscription that was never undone, so that's the thing to look for.
-    cause = `\`${fn}\` is still in ${COLLECTIONS[heldIn]}, and it still references ${what}.`;
+    cause = `${functionPhrase(fn, fnLocation, false)} is still in ${COLLECTIONS[heldIn]}, and it`
+      + ` still references ${what}.`;
   } else if (fn) {
-    cause = `${anchored ? 'Its callback ' : ''}\`${fn}\` still references ${what}.`;
+    cause = `${functionPhrase(fn, fnLocation, Boolean(anchored))} still references ${what}.`;
   } else if (global) {
     cause = `Something on \`${global}\` still references ${what}.`;
   } else {
@@ -415,7 +438,7 @@ export function describeDiagnosis(result: SoakResult): string[] {
   }
 
   const growth = diagnosis.objects
-    .map((g) => `${g.kind === 'closure' ? `${g.name}()` : g.name} ${formatSigned(g.delta)}`)
+    .map((g) => `${g.kind === 'closure' ? functionLabel(g.name) : g.name} ${formatSigned(g.delta)}`)
     .join(', ');
 
   if (!leaks.length && diagnosis.detached.length) {

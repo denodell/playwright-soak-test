@@ -1,4 +1,5 @@
 import {
+  ANONYMOUS,
   detachedClassOf,
   HeapSnapshot,
   ROOT_NODE,
@@ -33,7 +34,7 @@ export function growthNameOf(snapshot: HeapSnapshot, node: number): string | nul
   const type = snapshot.nodeType(node);
   const name = snapshot.nodeName(node);
 
-  if (type === 'closure') return `${CLOSURE}${name || '(anonymous)'}`;
+  if (type === 'closure') return `${CLOSURE}${name || ANONYMOUS}`;
   if (type !== 'object') return null;
   if (!name || name.startsWith('system /') || name.startsWith('(')) return null;
   if (detachedClassOf(snapshot, node) !== null) return null;
@@ -167,7 +168,7 @@ function isChromeObject(snapshot: HeapSnapshot, node: number, name: string): boo
 function describeNode(snapshot: HeapSnapshot, node: number): string {
   const type = snapshot.nodeType(node);
   const name = snapshot.nodeName(node);
-  if (type === 'closure') return name || '(anonymous)';
+  if (type === 'closure') return name || ANONYMOUS;
   if (type === 'native' && CPP_NAME.test(name)) return cppClassName(name);
   const short = name
     .replace(/ \/ \w+:\/\/\S*$/, '')
@@ -183,16 +184,20 @@ export function buildRetainerPath(
   const kept: SoakRetainerHop[] = [];
   let carried: RetainerStep['edge'] = null;
   let previous = '';
+  let keptClosure = false;
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]!;
-    if (i > 0 && isBookkeeping(snapshot, step.node)) {
+    const closure = snapshot.nodeType(step.node) === 'closure';
+    // An unnamed function further up is usually a framework's, but the one nearest
+    // the leaked object is often your callback with its name taken out by a bundler.
+    const nearestFunction = closure && !keptClosure;
+    if (i > 0 && !nearestFunction && isBookkeeping(snapshot, step.node)) {
       carried ??= step.edge;
       continue;
     }
 
     const name = describeNode(snapshot, step.node);
-    const closure = snapshot.nodeType(step.node) === 'closure';
     const kind = closure ? 'closure' : isChromeObject(snapshot, step.node, name) ? 'browser' : null;
     // A DOM wrapper and the JS object behind it share a name, so the chain would
     // otherwise read `Window, Window`.
@@ -203,9 +208,17 @@ export function buildRetainerPath(
     }
 
     const edge = namedEdge(snapshot, step.node, carried ?? step.edge);
-    kept.push({ node: name, ...(kind ? { kind } : {}), ...(edge ? { edge } : {}) });
+    // Without a name, where it's defined is the only way to find it.
+    const location = closure && name === ANONYMOUS ? snapshot.nodeLocation(step.node) : null;
+    kept.push({
+      node: name,
+      ...(kind ? { kind } : {}),
+      ...(edge ? { edge } : {}),
+      ...(location ? { location } : {}),
+    });
     previous = key;
     carried = null;
+    keptClosure ||= closure;
   }
 
   const hops = kept.reverse();

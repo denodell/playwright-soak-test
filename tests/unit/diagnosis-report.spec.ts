@@ -422,3 +422,83 @@ test.describe('elements that only Chrome is keeping', () => {
     expect(yours).toContain('window.lastPanel');
   });
 });
+
+test.describe('a function a bundler took the name from', () => {
+  const location = { url: 'http://localhost:4173/assets/index-B3f9xK.js', line: 4, column: 506 };
+  const callback = (edge: string, at?: typeof location): SoakRetainerHop => ({
+    node: '(anonymous)',
+    kind: 'closure',
+    edge: { type: 'context', name: edge },
+    ...(at ? { location: at } : {}),
+  });
+  const text = (lines: string[]): string => lines.join(' ').replace(/\s+/g, ' ');
+
+  test('is found by where it is defined, less the origin', () => {
+    const lines = describeDiagnosis(
+      resultWith(
+        {
+          detached: [
+            detached('Detached <p>', 195, [
+              { node: 'Window' },
+              { node: 'EventListener' },
+              callback('e', location),
+              { node: '<p class="filters-hint">' },
+            ]),
+          ],
+          objects: [],
+        },
+        climbing,
+      ),
+    );
+    expect(text(lines)).toContain(
+      'A listener on window is still registered. Its callback at `assets/index-B3f9xK.js:4:506`'
+      + ' still references the <p class="filters-hint"> element.',
+    );
+    expect(lines.find((line) => line.includes('→'))!.trim()).toBe(
+      'window → EventListener → (anonymous) → <p class="filters-hint">',
+    );
+  });
+
+  test('is called an anonymous function when nothing else names it', () => {
+    const lines = describeDiagnosis(
+      resultWith({
+        detached: [
+          detached('Detached <section>', 195, [
+            { node: 'Window', edge: { type: 'property', name: 'lastPanel' } },
+            callback('panel'),
+            { node: '<section>' },
+          ]),
+        ],
+        objects: [],
+      }),
+    );
+    expect(text(lines)).toContain('An anonymous function still references the <section> element.');
+  });
+
+  test('still in a set reads the same way', () => {
+    const lines = describeDiagnosis(
+      resultWith({
+        detached: [
+          detached('Detached <div>', 195, [
+            { node: 'Window', edge: { type: 'property', name: 'subscribers' } },
+            { node: 'Set' },
+            callback('el', location),
+            { node: '<div>' },
+          ]),
+        ],
+        objects: [],
+      }),
+    );
+    expect(text(lines)).toContain(
+      'An anonymous function at `assets/index-B3f9xK.js:4:506` is still in a set, and it still'
+      + ' references the <div> element.',
+    );
+  });
+
+  test('is counted as (anonymous) when the heap grows', () => {
+    const lines = describeDiagnosis(
+      resultWith({ detached: [], objects: [{ name: '(anonymous)', kind: 'closure', delta: 40 }] }),
+    );
+    expect(text(lines)).toContain('The growth is in (anonymous) +40.');
+  });
+});

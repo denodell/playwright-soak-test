@@ -86,8 +86,6 @@ test.describe('growthNameOf', () => {
 
 test.describe('buildRetainerPath', () => {
   test('names an unnamed leaked object by its type, and an unnamed function as anonymous', () => {
-    // An unnamed function partway along is bookkeeping and folds into the hop above.
-    // Only the leaked object itself is always kept, so that's where the fallbacks show.
     const graph: Record<string, NodeSpec> = {
       root: { ...root, edges: [['element', 1, 'window']] },
       window: {
@@ -100,13 +98,94 @@ test.describe('buildRetainerPath', () => {
       callback: { type: 'closure', name: '' },
     };
     expect(pathTo(graph, 'leaf')).toEqual([
-      { node: 'Window', edge: { type: 'context', name: 'held' } },
+      { node: 'Window', edge: { type: 'property', name: 'cb' } },
+      { node: '(anonymous)', kind: 'closure', edge: { type: 'context', name: 'held' } },
       { node: '(object)' },
     ]);
     expect(pathTo(graph, 'callback')).toEqual([
       { node: 'Window', edge: { type: 'property', name: 'onTick' } },
       { node: '(anonymous)', kind: 'closure' },
     ]);
+  });
+
+  test('keeps only the unnamed function nearest the leak, since the rest are usually a framework’s', () => {
+    const graph: Record<string, NodeSpec> = {
+      root: { ...root, edges: [['element', 1, 'window']] },
+      window: { type: 'native', name: 'Window / https://example.test', edges: [['property', 'store', 'outer']] },
+      outer: { type: 'closure', name: '', edges: [['context', 'listeners', 'inner']] },
+      inner: { type: 'closure', name: '', edges: [['context', 'row', 'leaf']] },
+      leaf: { type: 'native', name: '<li>', detached: true },
+    };
+    expect(pathTo(graph, 'leaf')).toEqual([
+      // The outer one folds into the window, and passes up the variable it held.
+      { node: 'Window', edge: { type: 'context', name: 'listeners' } },
+      { node: '(anonymous)', kind: 'closure', edge: { type: 'context', name: 'row' } },
+      { node: '<li>' },
+    ]);
+  });
+
+  // A minified callback, where V8 counts lines and columns from 0.
+  const script = 'system / Script / http://localhost:4173/assets/index-B3f9xK.js';
+  const minified: Record<string, NodeSpec> = {
+    root: { ...root, edges: [['element', 1, 'window']] },
+    window: {
+      type: 'native',
+      name: 'Window / http://localhost:4173',
+      edges: [['element', 1, 'listener'], ['property', 'onSave', 'named'], ['property', 'lost', 'unplaced']],
+    },
+    listener: { type: 'native', name: 'EventListener', edges: [['element', 1, 'callback']] },
+    callback: {
+      type: 'closure',
+      name: '',
+      location: { script: 'script', line: 3, column: 505 },
+      edges: [['context', 'e', 'hint']],
+    },
+    hint: { type: 'native', name: '<p class="filters-hint">', detached: true },
+    named: {
+      type: 'closure',
+      name: 'onSave',
+      location: { script: 'script', line: 9, column: 12 },
+      edges: [['context', 'form', 'form']],
+    },
+    form: { type: 'native', name: '<form>', detached: true },
+    unplaced: {
+      type: 'closure',
+      name: '',
+      location: { script: 'eval', line: 0, column: 0 },
+      edges: [['context', 'cell', 'cell']],
+    },
+    cell: { type: 'native', name: '<td>', detached: true },
+    script: { type: 'hidden', name: script },
+    eval: { type: 'hidden', name: '' },
+  };
+
+  test('says where an unnamed function is defined, counting from 1', () => {
+    expect(pathTo(minified, 'hint')).toEqual([
+      { node: 'Window' },
+      { node: 'EventListener' },
+      {
+        node: '(anonymous)',
+        kind: 'closure',
+        edge: { type: 'context', name: 'e' },
+        location: { url: 'http://localhost:4173/assets/index-B3f9xK.js', line: 4, column: 506 },
+      },
+      { node: '<p class="filters-hint">' },
+    ]);
+  });
+
+  test('leaves the location off a function with a name, or one in a script with no URL', () => {
+    expect(pathTo(minified, 'form').find((hop) => hop.kind === 'closure')).toEqual({
+      node: 'onSave', kind: 'closure', edge: { type: 'context', name: 'form' },
+    });
+    expect(pathTo(minified, 'cell').find((hop) => hop.kind === 'closure')).toEqual({
+      node: '(anonymous)', kind: 'closure', edge: { type: 'context', name: 'cell' },
+    });
+  });
+
+  test('a function the snapshot has no location for has none', () => {
+    const heap = snapshot(minified);
+    expect(heap.nodeLocation(ordinal(minified, 'window'))).toBeNull();
+    expect(snapshot({ root }).nodeLocation(0)).toBeNull();
   });
 
   test('a DOM wrapper and the object behind it read as one window, not two', () => {

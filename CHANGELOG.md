@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - On Chrome 158, the chain started at `InjectedScript` or `UtilityScript`, which DevTools and Playwright add to the page, and listed Blink's C++ containers by their full names, like `blink::HeapVectorBacking<…>`. The report said `A listener on blink::RegisteredEventListener` instead of `A listener on window`. The chain now starts at the window and leaves those containers out, so it reads `window → EventListener → onResize()` again
 - Any other C++ name in the chain loses its `blink::` part and its template, so `blink::UndoStack` reads `UndoStack`, and a window Chrome names `Window [JSGlobalObject]` reads `Window`
+- A function a bundler took the name from, like a callback passed straight to `addEventListener`, dropped out of the chain, so the report said `Something still references…` instead of naming it. The unnamed function nearest the leaked element now stays in the chain as `(anonymous)`, and the sentence says where it's defined: ``Its callback at `assets/index-BBKRVLXy.js:4:506` still references…``
+- An unnamed function in the heap growth list reads `(anonymous)` rather than `(anonymous)()`
+
+### Added
+
+- `location` on a chain step for a function with no name, with the `url`, `line` and `column` where it's defined, and the `SoakSourceLocation` type
 
 ## [0.2.0] - 2026-10-12
 
