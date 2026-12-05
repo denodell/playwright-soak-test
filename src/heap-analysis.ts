@@ -79,6 +79,26 @@ export function digestBaseline(baseline: HeapSnapshot): BaselineDigest {
 // since it shows the reference came from a listener.
 const PLUMBING = new Set(['InternalNode', 'V8EventListener', 'Detached InternalNode']);
 
+// Chrome 158 names Blink's objects after their C++ classes, like
+// `blink::HeapVectorBacking<…>`, where older versions called them `InternalNode`.
+const CPP_NAME = /^(?:blink|cppgc|WTF|std|v8)::/;
+
+// The ones between a window and its listeners. Containers are matched by name below.
+const CPP_PLUMBING = new Set(['EventTargetData', 'RegisteredEventListener', 'EventListenerMap']);
+
+/** `blink::HeapVectorBacking<blink::Member<…>>` becomes `HeapVectorBacking`. */
+function cppClassName(name: string): string {
+  return name.replace(/<.*$/s, '').replace(/^(?:[^<:]+::)+/, '');
+}
+
+/** Blink's containers, and anything from a library under it, like `cppgc` or `std`. */
+function isCppPlumbing(name: string): boolean {
+  if (!CPP_NAME.test(name)) return false;
+  if (!name.startsWith('blink::')) return true;
+  const className = cppClassName(name);
+  return CPP_PLUMBING.has(className) || /^(?:Basic)?Heap[A-Z]/.test(className);
+}
+
 /** Contexts, backing stores and root buckets. They collapse and pass their edge name up. */
 function isBookkeeping(snapshot: HeapSnapshot, node: number): boolean {
   if (node === ROOT_NODE) return true;
@@ -86,7 +106,18 @@ function isBookkeeping(snapshot: HeapSnapshot, node: number): boolean {
   if (type === 'hidden' || type === 'synthetic') return true;
   const name = snapshot.nodeName(node);
   if (PLUMBING.has(name)) return true;
+  if (type === 'native' && isCppPlumbing(name)) return true;
   return name === '' || name.startsWith('system /') || name.startsWith('(');
+}
+
+// The window itself, as `Window / https://…` or, in Chrome 158, with the kind of
+// global in brackets, like `Window [JSGlobalObject] / https://…`.
+const WINDOW = /^Window(?: \[JSGlobal(?:Object|Proxy)\])? \/ /;
+
+/** Where the page starts. A chain stops here, since what's above it is Chrome's or DevTools'. */
+function isWindow(snapshot: HeapSnapshot, node: number): boolean {
+  const type = snapshot.nodeType(node);
+  return (type === 'native' || type === 'object') && WINDOW.test(snapshot.nodeName(node));
 }
 
 /** DevTools' rooted grouping node for detached wrappers, the shortest way back from all of them. */
@@ -137,7 +168,11 @@ function describeNode(snapshot: HeapSnapshot, node: number): string {
   const type = snapshot.nodeType(node);
   const name = snapshot.nodeName(node);
   if (type === 'closure') return name || '(anonymous)';
-  return shortElementName(name.replace(/ \/ \w+:\/\/\S*$/, '')) || `(${type})`;
+  if (type === 'native' && CPP_NAME.test(name)) return cppClassName(name);
+  const short = name
+    .replace(/ \/ \w+:\/\/\S*$/, '')
+    .replace(/^Window \[JSGlobal(?:Object|Proxy)\]$/, 'Window');
+  return shortElementName(short) || `(${type})`;
 }
 
 /** Root first. Collapsed hops pass their edge name up, so a closure keeps its variable's name. */
@@ -301,8 +336,11 @@ export function pathForClass(
     null,
   ];
 
+  // Chrome 158 has no link from the root to the window, so without `stopAt` every
+  // chain would start at whatever DevTools or Playwright keeps a handle to.
+  const stopAt = (holder: number): boolean => isWindow(after, holder);
   for (const skipRetainer of attempts) {
-    const steps = after.retainerPath(node, skipRetainer ? { skipRetainer } : {});
+    const steps = after.retainerPath(node, skipRetainer ? { skipRetainer, stopAt } : { stopAt });
     if (steps) return buildRetainerPath(after, steps);
   }
   return [];

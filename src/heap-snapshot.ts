@@ -253,10 +253,16 @@ export class HeapSnapshot {
     this.retainerEdge = retainerEdge;
   }
 
-  /** Shortest chain back to the root, leaf first, or null. Weak edges are skipped. */
+  /**
+   * Shortest chain back to the root, leaf first, or null. Weak edges are skipped.
+   * With `stopAt`, the chain can end at the nearest node it accepts instead.
+   */
   retainerPath(
     node: number,
-    { skipRetainer }: { skipRetainer?: (holder: number) => boolean } = {},
+    {
+      skipRetainer,
+      stopAt,
+    }: { skipRetainer?: (holder: number) => boolean; stopAt?: (holder: number) => boolean } = {},
   ): RetainerStep[] | null {
     if (node < 0 || node >= this.nodeCount) return null;
     this.buildRetainers();
@@ -268,9 +274,10 @@ export class HeapSnapshot {
     const queue = [node];
     parent[node] = node;
     let head = 0;
-    let found = node === ROOT_NODE;
+    // Where the chain ends, once the walk gets there.
+    let top = node === ROOT_NODE ? node : -1;
 
-    while (head < queue.length && !found) {
+    while (head < queue.length && top < 0) {
       const current = queue[head++]!;
       const first = this.retainerFirst!;
       for (let i = first[current]!; i < first[current + 1]!; i++) {
@@ -283,18 +290,18 @@ export class HeapSnapshot {
         parent[holder] = current;
         viaEdge[holder] = edge;
 
-        if (holder === ROOT_NODE) {
-          found = true;
+        if (holder === ROOT_NODE || stopAt?.(holder)) {
+          top = holder;
           break;
         }
         queue.push(holder);
       }
     }
 
-    if (!found) return null;
+    if (top < 0) return null;
 
     const steps: RetainerStep[] = [];
-    for (let current = ROOT_NODE; ; current = parent[current]!) {
+    for (let current = top; ; current = parent[current]!) {
       const edge = viaEdge[current]!;
       steps.push({
         node: current,

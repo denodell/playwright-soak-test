@@ -88,7 +88,8 @@ The largest snapshot it will read depends on how much memory the test worker has
 
 - Clicking an element that your flow then removes adds two nodes a pass in Chromium. They only appear when the app is already keeping that part of the page in memory, so a build without leaks still reads 0.
 - A `::before` or `::after` with `content` adds a `PseudoElement` and its text to the node count, so a component can read two nodes higher than the elements you wrote.
-- The chain is the shortest path from the leaked object back to a root. V8's own roots, like `(Global handles)`, are often fewer steps away than your code, so the search tries for a path through the page first, and only falls back to any path if there isn't one. A chain that shows the element on its own means nothing on the page references it.
+- The chain is the shortest path from the leaked object back to the window, or to a root when nothing on the page references it. V8's own roots, like `(Global handles)`, are often fewer steps away than your code, so the search tries for a path through the page first, and only falls back to any path if there isn't one. A chain that shows the element on its own means nothing on the page references it.
+- Chrome 158 names Blink's own objects after their C++ classes, like `blink::HeapVectorBacking<…>`, where older versions called them `InternalNode`. Its snapshots don't link the root to the window either, which is why the search stops at the window. The containers Blink keeps listeners in are left out of the chain, and any other class keeps its name without the `blink::` part, so `blink::UndoStack` reads `UndoStack`.
 
 ## In the result
 
