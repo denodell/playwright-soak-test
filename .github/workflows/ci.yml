@@ -8,13 +8,12 @@ on:
 
 jobs:
   test:
-    # ubuntu-latest is now 26.04, which Playwright 1.56 has no Chromium build for.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
-        node: [18, 22]
+        node: [20, 22]
 
     steps:
       - uses: actions/checkout@v4

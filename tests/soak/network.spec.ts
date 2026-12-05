@@ -69,11 +69,12 @@ test('heapThresholdPercent catches a response body kept out of the DOM', async (
   await page.waitForFunction(() => window.__feed !== undefined);
 
   const kept = await soak.measure(() => openAndClose(page));
-  const heapPercent = ((kept.after.heap - kept.baseline.heap) / kept.baseline.heap) * 100;
 
   expect(Math.abs(kept.trends.nodes.total - MEASURED)).toBeLessThanOrEqual(2);
   expect(kept.trends.listeners.total).toBe(0);
-  expect(heapPercent).toBeGreaterThan(50);
+  // Each pass keeps a 48,000-character body. As a percentage this would shift with
+  // the size of the scripts Playwright adds to the page.
+  expect(kept.after.heap - kept.baseline.heap).toBeGreaterThan(MEASURED * 48_000 * 0.9);
   expect(kept.leaking).toBe(false);
 
   await page.goto('/leak/');
