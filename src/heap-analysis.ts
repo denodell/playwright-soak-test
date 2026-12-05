@@ -80,11 +80,9 @@ export function digestBaseline(baseline: HeapSnapshot): BaselineDigest {
 // since it shows the reference came from a listener.
 const PLUMBING = new Set(['InternalNode', 'V8EventListener', 'Detached InternalNode']);
 
-// Chrome 158 names Blink's objects after their C++ classes, like
-// `blink::HeapVectorBacking<…>`, where older versions called them `InternalNode`.
+// Chrome 158 names Blink's objects after their C++ classes. Older versions said `InternalNode`.
 const CPP_NAME = /^(?:blink|cppgc|WTF|std|v8)::/;
 
-// The ones between a window and its listeners. Containers are matched by name below.
 const CPP_PLUMBING = new Set(['EventTargetData', 'RegisteredEventListener', 'EventListenerMap']);
 
 /** `blink::HeapVectorBacking<blink::Member<…>>` becomes `HeapVectorBacking`. */
@@ -92,7 +90,6 @@ function cppClassName(name: string): string {
   return name.replace(/<.*$/s, '').replace(/^(?:[^<:]+::)+/, '');
 }
 
-/** Blink's containers, and anything from a library under it, like `cppgc` or `std`. */
 function isCppPlumbing(name: string): boolean {
   if (!CPP_NAME.test(name)) return false;
   if (!name.startsWith('blink::')) return true;
@@ -111,11 +108,9 @@ function isBookkeeping(snapshot: HeapSnapshot, node: number): boolean {
   return name === '' || name.startsWith('system /') || name.startsWith('(');
 }
 
-// The window itself, as `Window / https://…` or, in Chrome 158, with the kind of
-// global in brackets, like `Window [JSGlobalObject] / https://…`.
+// `Window / https://…`, or `Window [JSGlobalObject] / https://…` in Chrome 158.
 const WINDOW = /^Window(?: \[JSGlobal(?:Object|Proxy)\])? \/ /;
 
-/** Where the page starts. A chain stops here, since what's above it is Chrome's or DevTools'. */
 function isWindow(snapshot: HeapSnapshot, node: number): boolean {
   const type = snapshot.nodeType(node);
   return (type === 'native' || type === 'object') && WINDOW.test(snapshot.nodeName(node));
@@ -208,7 +203,6 @@ export function buildRetainerPath(
     }
 
     const edge = namedEdge(snapshot, step.node, carried ?? step.edge);
-    // Without a name, where it's defined is the only way to find it.
     const location = closure && name === ANONYMOUS ? snapshot.nodeLocation(step.node) : null;
     kept.push({
       node: name,

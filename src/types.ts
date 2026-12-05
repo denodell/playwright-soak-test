@@ -137,14 +137,11 @@ export interface SoakRetainerHop {
    * one and `node` is a phrase rather than something from the heap.
    */
   kind?: 'closure' | 'browser' | 'timer';
-  /**
-   * Where the function is defined, on a function with no name, which is usually
-   * one a bundler removed the name from. Absent when the snapshot doesn't say.
-   */
+  /** Only on a function with no name, and only when the snapshot records it. */
   location?: SoakSourceLocation;
 }
 
-/** A place in a script, counting lines and columns from 1, as editors and stack traces do. */
+/** Lines and columns count from 1. */
 export interface SoakSourceLocation {
   url: string;
   line: number;

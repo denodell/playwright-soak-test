@@ -223,7 +223,6 @@ interface Culprit {
   anchor: Anchor;
   /** The function whose scope keeps it alive, without the `closure` prefix. */
   fn?: string;
-  /** Where `fn` is defined, when it has no name. */
   fnLocation?: SoakSourceLocation;
   variable?: string;
   /** What that variable is, when it is not the leaked object itself. */
@@ -278,17 +277,15 @@ function readChain(path: SoakRetainerHop[]): Culprit {
   return out;
 }
 
-/** `onResize()`, or `(anonymous)` as Chrome's developer tools print a function with no name. */
 function functionLabel(name: string): string {
   return name === ANONYMOUS ? name : `${name}()`;
 }
 
-/** `assets/index-B3f9.js:4:506`, less the origin, which every script on the page shares. */
+/** Without the origin, which every script on the page shares. */
 function shortLocation({ url, line, column }: SoakSourceLocation): string {
   return `${url.replace(/^\w+:\/\/[^/]+\//, '')}:${line}:${column}`;
 }
 
-/** Names the function, or says where it is when it has no name. */
 function functionPhrase(fn: string, location: SoakSourceLocation | undefined, callback: boolean): string {
   if (fn !== ANONYMOUS) return `${callback ? 'Its callback ' : ''}\`${fn}\``;
   const at = location ? ` at \`${shortLocation(location)}\`` : '';

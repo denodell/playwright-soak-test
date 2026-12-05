@@ -58,11 +58,11 @@ export interface RawHeapSnapshot {
   nodes: number[];
   edges: number[];
   strings: string[];
-  /** Where each function is defined, on snapshots new enough to record it. */
+  /** Missing on older snapshots. */
   locations?: number[];
 }
 
-/** Where a function is defined in its script, counting lines and columns from 1. */
+/** Lines and columns count from 1. */
 export interface SourceLocation {
   url: string;
   line: number;
@@ -88,7 +88,6 @@ export const ROOT_NODE = 0;
 
 export const DETACHED_PREFIX = 'Detached ';
 
-/** What a function with no name is called, here and in Chrome's developer tools. */
 export const ANONYMOUS = '(anonymous)';
 
 /** The value the `detachedness` node field carries for a node off the page. */
@@ -133,7 +132,6 @@ export class HeapSnapshot {
 
   private readonly locations: number[];
   private readonly locationFieldCount: number;
-  /** All -1 on snapshots that record no locations. */
   private readonly locationAt: { object: number; script: number; line: number; column: number };
   private locationOfNode: Map<number, number> | null = null;
 
@@ -214,7 +212,6 @@ export class HeapSnapshot {
     return this.nodes[node * this.nodeFieldCount + this.nodeDetachedAt]!;
   }
 
-  /** Where a function is defined, or null when the snapshot doesn't say. */
   nodeLocation(node: number): SourceLocation | null {
     const at = this.locationAt;
     if (Math.min(at.object, at.script, at.line, at.column) < 0) return null;
@@ -304,10 +301,7 @@ export class HeapSnapshot {
     this.retainerEdge = retainerEdge;
   }
 
-  /**
-   * Shortest chain back to the root, leaf first, or null. Weak edges are skipped.
-   * With `stopAt`, the chain can end at the nearest node it accepts instead.
-   */
+  /** Shortest chain back to the root, leaf first, or null. Weak edges are skipped. */
   retainerPath(
     node: number,
     {
@@ -325,7 +319,6 @@ export class HeapSnapshot {
     const queue = [node];
     parent[node] = node;
     let head = 0;
-    // Where the chain ends, once the walk gets there.
     let top = node === ROOT_NODE ? node : -1;
 
     while (head < queue.length && top < 0) {
