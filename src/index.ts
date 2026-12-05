@@ -22,5 +22,6 @@ export type {
   SoakRetainerHop,
   SoakRunOptions,
   SoakSample,
+  SoakSourceLocation,
   SoakTrend,
 } from './types.js';

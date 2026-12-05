@@ -14,6 +14,8 @@ export interface NodeSpec {
   id?: number;
   detached?: boolean;
   edges?: EdgeSpec[];
+  /** Where a function is defined, counting from 0 as V8 does, in the script node with that key. */
+  location?: { script: string; line: number; column: number };
 }
 
 /**
@@ -33,6 +35,7 @@ export function rawSnapshot(graph: Record<string, NodeSpec>): RawHeapSnapshot {
   };
   const nodes: number[] = [];
   const edges: number[] = [];
+  const locations: number[] = [];
 
   keys.forEach((key, i) => {
     const spec = graph[key]!;
@@ -45,6 +48,11 @@ export function rawSnapshot(graph: Record<string, NodeSpec>): RawHeapSnapshot {
       specEdges.length,
       spec.detached ? 2 : 1,
     );
+    if (spec.location) {
+      const script = keys.indexOf(spec.location.script);
+      if (script < 0) throw new Error(`no node ${spec.location.script}`);
+      locations.push(i * FIELDS, script, script * FIELDS, spec.location.line, spec.location.column);
+    }
     for (const [type, name, to] of specEdges) {
       const target = keys.indexOf(to);
       if (target < 0) throw new Error(`no node ${to}`);
@@ -64,11 +72,15 @@ export function rawSnapshot(graph: Record<string, NodeSpec>): RawHeapSnapshot {
         node_types: [NODE_TYPES, 'string', 'number', 'number', 'number', 'number'],
         edge_fields: ['type', 'name_or_index', 'to_node'],
         edge_types: [EDGE_TYPES, 'string_or_number', 'node'],
+        ...(locations.length
+          ? { location_fields: ['object_index', 'script_id', 'script_object_index', 'line', 'column'] }
+          : {}),
       },
     },
     nodes,
     edges,
     strings,
+    ...(locations.length ? { locations } : {}),
   };
 }
 

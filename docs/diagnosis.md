@@ -54,6 +54,17 @@ Vite, webpack and Rollup merge your modules into one scope, and V8 names that sc
 
 `mounted` is the name to search for, and it's in `inspector.jsx`. `openDrawer` only shows up because it shares the bundle's scope with `mounted`. That's why the sentence names the variable rather than the function. In an unbundled dev build, the chain names the function you'd expect.
 
+A minified build also takes the names out of functions that don't need them, like a callback passed straight to `addEventListener`. The chain keeps the unnamed function nearest the leaked element, prints it as `(anonymous)`, and the sentence says where it's defined instead:
+
+```
+  A listener on window is still registered. Its callback at
+  `assets/index-BBKRVLXy.js:4:506` still references the <p class="filters-hint"> element.
+
+    window → EventListener → (anonymous) → <p class="filters-hint">
+```
+
+The line and column are in the built file, so the build's source map gives you the line in your own code. Unnamed functions further up the chain usually belong to a framework, so they're still left out.
+
 A code-split chunk adds its own `Module` and `Generator` objects between the file that imports it and the code inside it. These are left out of the chain, so a lazy-loaded panel reads the same as one in the main bundle.
 
 ## Keeping the snapshots
@@ -93,4 +104,4 @@ The largest snapshot it will read depends on how much memory the test worker has
 
 ## In the result
 
-The same findings are on `result.diagnosis`. The [API reference](api.md) shows the full shape. In a chain, a step that's a function has `kind: 'closure'` and its `node` is the function's name. A step that's one of Chrome's own objects, like `StyleEngine`, has `kind: 'browser'`.
+The same findings are on `result.diagnosis`. The [API reference](api.md) shows the full shape. In a chain, a step that's a function has `kind: 'closure'` and its `node` is the function's name. A function with no name has `node: '(anonymous)'` and a `location` with the `url`, `line` and `column` where it's defined, counting from 1. A step that's one of Chrome's own objects, like `StyleEngine`, has `kind: 'browser'`.

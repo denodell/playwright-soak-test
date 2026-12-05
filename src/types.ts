@@ -137,6 +137,15 @@ export interface SoakRetainerHop {
    * one and `node` is a phrase rather than something from the heap.
    */
   kind?: 'closure' | 'browser' | 'timer';
+  /** Only on a function with no name, and only when the snapshot records it. */
+  location?: SoakSourceLocation;
+}
+
+/** Lines and columns count from 1. */
+export interface SoakSourceLocation {
+  url: string;
+  line: number;
+  column: number;
 }
 
 /** One class of detached DOM node, and what is keeping an example of it alive. */

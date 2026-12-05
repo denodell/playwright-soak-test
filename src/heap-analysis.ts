@@ -1,4 +1,5 @@
 import {
+  ANONYMOUS,
   detachedClassOf,
   HeapSnapshot,
   ROOT_NODE,
@@ -33,7 +34,7 @@ export function growthNameOf(snapshot: HeapSnapshot, node: number): string | nul
   const type = snapshot.nodeType(node);
   const name = snapshot.nodeName(node);
 
-  if (type === 'closure') return `${CLOSURE}${name || '(anonymous)'}`;
+  if (type === 'closure') return `${CLOSURE}${name || ANONYMOUS}`;
   if (type !== 'object') return null;
   if (!name || name.startsWith('system /') || name.startsWith('(')) return null;
   if (detachedClassOf(snapshot, node) !== null) return null;
@@ -79,11 +80,9 @@ export function digestBaseline(baseline: HeapSnapshot): BaselineDigest {
 // since it shows the reference came from a listener.
 const PLUMBING = new Set(['InternalNode', 'V8EventListener', 'Detached InternalNode']);
 
-// Chrome 158 names Blink's objects after their C++ classes, like
-// `blink::HeapVectorBacking<…>`, where older versions called them `InternalNode`.
+// Chrome 158 names Blink's objects after their C++ classes. Older versions said `InternalNode`.
 const CPP_NAME = /^(?:blink|cppgc|WTF|std|v8)::/;
 
-// The ones between a window and its listeners. Containers are matched by name below.
 const CPP_PLUMBING = new Set(['EventTargetData', 'RegisteredEventListener', 'EventListenerMap']);
 
 /** `blink::HeapVectorBacking<blink::Member<…>>` becomes `HeapVectorBacking`. */
@@ -91,7 +90,6 @@ function cppClassName(name: string): string {
   return name.replace(/<.*$/s, '').replace(/^(?:[^<:]+::)+/, '');
 }
 
-/** Blink's containers, and anything from a library under it, like `cppgc` or `std`. */
 function isCppPlumbing(name: string): boolean {
   if (!CPP_NAME.test(name)) return false;
   if (!name.startsWith('blink::')) return true;
@@ -110,11 +108,9 @@ function isBookkeeping(snapshot: HeapSnapshot, node: number): boolean {
   return name === '' || name.startsWith('system /') || name.startsWith('(');
 }
 
-// The window itself, as `Window / https://…` or, in Chrome 158, with the kind of
-// global in brackets, like `Window [JSGlobalObject] / https://…`.
+// `Window / https://…`, or `Window [JSGlobalObject] / https://…` in Chrome 158.
 const WINDOW = /^Window(?: \[JSGlobal(?:Object|Proxy)\])? \/ /;
 
-/** Where the page starts. A chain stops here, since what's above it is Chrome's or DevTools'. */
 function isWindow(snapshot: HeapSnapshot, node: number): boolean {
   const type = snapshot.nodeType(node);
   return (type === 'native' || type === 'object') && WINDOW.test(snapshot.nodeName(node));
@@ -167,7 +163,7 @@ function isChromeObject(snapshot: HeapSnapshot, node: number, name: string): boo
 function describeNode(snapshot: HeapSnapshot, node: number): string {
   const type = snapshot.nodeType(node);
   const name = snapshot.nodeName(node);
-  if (type === 'closure') return name || '(anonymous)';
+  if (type === 'closure') return name || ANONYMOUS;
   if (type === 'native' && CPP_NAME.test(name)) return cppClassName(name);
   const short = name
     .replace(/ \/ \w+:\/\/\S*$/, '')
@@ -183,16 +179,20 @@ export function buildRetainerPath(
   const kept: SoakRetainerHop[] = [];
   let carried: RetainerStep['edge'] = null;
   let previous = '';
+  let keptClosure = false;
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]!;
-    if (i > 0 && isBookkeeping(snapshot, step.node)) {
+    const closure = snapshot.nodeType(step.node) === 'closure';
+    // An unnamed function further up is usually a framework's, but the one nearest
+    // the leaked object is often your callback with its name taken out by a bundler.
+    const nearestFunction = closure && !keptClosure;
+    if (i > 0 && !nearestFunction && isBookkeeping(snapshot, step.node)) {
       carried ??= step.edge;
       continue;
     }
 
     const name = describeNode(snapshot, step.node);
-    const closure = snapshot.nodeType(step.node) === 'closure';
     const kind = closure ? 'closure' : isChromeObject(snapshot, step.node, name) ? 'browser' : null;
     // A DOM wrapper and the JS object behind it share a name, so the chain would
     // otherwise read `Window, Window`.
@@ -203,9 +203,16 @@ export function buildRetainerPath(
     }
 
     const edge = namedEdge(snapshot, step.node, carried ?? step.edge);
-    kept.push({ node: name, ...(kind ? { kind } : {}), ...(edge ? { edge } : {}) });
+    const location = closure && name === ANONYMOUS ? snapshot.nodeLocation(step.node) : null;
+    kept.push({
+      node: name,
+      ...(kind ? { kind } : {}),
+      ...(edge ? { edge } : {}),
+      ...(location ? { location } : {}),
+    });
     previous = key;
     carried = null;
+    keptClosure ||= closure;
   }
 
   const hops = kept.reverse();
