@@ -49,6 +49,10 @@ test.describe('reading a snapshot', () => {
     expect(unnamed.edgeName(0)).toBe('');
   });
 
+  test('the root’s own chain is the root alone', () => {
+    expect(snapshot({ root }).retainerPath(0)).toEqual([{ node: 0, edge: null }]);
+  });
+
   test('a node outside the snapshot has no path', () => {
     const heap = snapshot({ root });
     expect(heap.retainerPath(-1)).toBeNull();
@@ -218,6 +222,83 @@ test.describe('pathForClass', () => {
       leaf: { type: 'native', name: '<li>', detached: true },
     };
     expect(pathForClass(snapshot(graph), new Map(), 'Detached <li>')).toEqual([{ node: '<li>' }]);
+  });
+
+  // Chrome 158's chain for a listener left on the window. The root only links to
+  // (GC roots), and Blink's objects are named after their C++ classes.
+  const newerChrome: Record<string, NodeSpec> = {
+    root: { ...root, edges: [['element', 1, 'handles']] },
+    handles: { type: 'synthetic', name: '(Global handles)', edges: [['internal', '13 / DevTools console', 'injected']] },
+    injected: { type: 'object', name: 'InjectedScript', edges: [['property', 'window', 'window']] },
+    window: { type: 'native', name: 'Window / https://example.test', edges: [['element', 23, 'targetData']] },
+    targetData: { type: 'native', name: 'blink::EventTargetData', edges: [['element', 14, 'map']] },
+    map: {
+      type: 'native',
+      name: 'blink::HeapVectorBacking<std::pair<blink::AtomicString, cppgc::internal::BasicMember<blink::BasicHeapVector<blink::RegisteredEventListener>>>>',
+      edges: [['element', 1, 'vector']],
+    },
+    vector: {
+      type: 'native',
+      name: 'blink::BasicHeapVector<blink::internal::HeapCollectionType::kGCed, cppgc::internal::BasicMember<blink::RegisteredEventListener>, 1>',
+      edges: [['element', 20, 'registered']],
+    },
+    registered: { type: 'native', name: 'blink::RegisteredEventListener', edges: [['element', 1, 'listener']] },
+    listener: { type: 'native', name: 'EventListener', edges: [['element', 1, 'v8Listener']] },
+    v8Listener: { type: 'native', name: 'V8EventListener', edges: [['element', 1, 'onResize']] },
+    onResize: { type: 'closure', name: 'onResize', edges: [['internal', 'context', 'scope']] },
+    scope: { type: 'object', name: 'system / Context / scope @63261', edges: [['context', 'root', 'drawer']] },
+    drawer: { type: 'native', name: '<section class="report-drawer">', detached: true },
+  };
+
+  test('starts at the window when the root has no link to it', () => {
+    expect(pathForClass(snapshot(newerChrome), new Map(), 'Detached <section>')).toEqual([
+      { node: 'Window' },
+      { node: 'EventListener' },
+      { node: 'onResize', kind: 'closure', edge: { type: 'context', name: 'root' } },
+      { node: '<section class="report-drawer">' },
+    ]);
+  });
+
+  test('leaves out the C++ containers Blink keeps listeners in', () => {
+    const names = pathTo(newerChrome, 'drawer').map((hop) => hop.node);
+    expect(names.some((name) => name.includes('::') || name.includes('Heap'))).toBe(false);
+    expect(names).not.toContain('RegisteredEventListener');
+  });
+
+  test('names the window the same when Chrome says which kind of global it is', () => {
+    const graph: Record<string, NodeSpec> = {
+      root: { ...root, edges: [['element', 1, 'handles']] },
+      handles: { type: 'synthetic', name: '(Global handles)', edges: [['internal', 2, 'global']] },
+      global: {
+        type: 'object',
+        name: 'Window [JSGlobalObject] / https://example.test',
+        edges: [['property', 'lastPanel', 'leaf']],
+      },
+      leaf: { type: 'native', name: '<li>', detached: true },
+    };
+    expect(pathForClass(snapshot(graph), new Map(), 'Detached <li>')).toEqual([
+      { node: 'Window', edge: { type: 'property', name: 'lastPanel' } },
+      { node: '<li>' },
+    ]);
+  });
+
+  test('shortens the C++ name of an object Blink keeps for itself, and marks it', () => {
+    const graph: Record<string, NodeSpec> = {
+      root: { ...root, edges: [['element', 1, 'window']] },
+      window: { type: 'native', name: 'Window / https://example.test', edges: [['element', 3, 'document']] },
+      document: { type: 'native', name: 'HTMLDocument', edges: [['element', 7, 'undo']] },
+      undo: { type: 'native', name: 'blink::UndoStack', edges: [['element', 1, 'steps']] },
+      steps: { type: 'native', name: 'WTF::Deque<blink::Member<blink::UndoStep>>', edges: [['element', 0, 'step']] },
+      step: { type: 'native', name: 'blink::UndoStep', edges: [['element', 2, 'leaf']] },
+      leaf: { type: 'native', name: '<p>', detached: true },
+    };
+    expect(pathForClass(snapshot(graph), new Map(), 'Detached <p>')).toEqual([
+      { node: 'Window' },
+      { node: 'HTMLDocument' },
+      { node: 'UndoStack', kind: 'browser' },
+      { node: 'UndoStep', kind: 'browser' },
+      { node: '<p>' },
+    ]);
   });
 
   test('and through DevTools’ detached grouping as a last resort', () => {

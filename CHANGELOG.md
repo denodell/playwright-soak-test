@@ -2,6 +2,13 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- On Chrome 158, the chain started at `InjectedScript` or `UtilityScript`, which DevTools and Playwright add to the page, and listed Blink's C++ containers by their full names, like `blink::HeapVectorBacking<…>`. The report said `A listener on blink::RegisteredEventListener` instead of `A listener on window`. The chain now starts at the window and leaves those containers out, so it reads `window → EventListener → onResize()` again
+- Any other C++ name in the chain loses its `blink::` part and its template, so `blink::UndoStack` reads `UndoStack`, and a window Chrome names `Window [JSGlobalObject]` reads `Window`
+
 ## [0.2.0] - 2026-10-12
 
 ### Added
