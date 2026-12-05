@@ -8,7 +8,8 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # ubuntu-latest is now 26.04, which Playwright 1.56 has no Chromium build for.
+    runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
