@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Needs Node 20 or later, up from 18, which is past its end of life. Playwright 1.65 needs Node 20 too
+
 ### Fixed
 
 - On Chrome 158, the chain started at `InjectedScript` or `UtilityScript`, which DevTools and Playwright add to the page, and listed Blink's C++ containers by their full names, like `blink::HeapVectorBacking<…>`. The report said `A listener on blink::RegisteredEventListener` instead of `A listener on window`. The chain now starts at the window and leaves those containers out, so it reads `window → EventListener → onResize()` again
