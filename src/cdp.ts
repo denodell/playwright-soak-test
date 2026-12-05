@@ -39,8 +39,7 @@ async function updateLayout(cdp: CDPSession): Promise<void> {
   } catch { }
 }
 
-// On Chrome 158 a React app's last pass sometimes takes up to three more collections
-// to free, so a reading above the baseline gets them before it counts.
+// Chrome 158 sometimes needs up to three more collections to free a React app's last pass.
 export const EXTRA_COLLECTIONS = 3;
 
 async function currentMetrics(cdp: CDPSession): Promise<SoakMetrics> {

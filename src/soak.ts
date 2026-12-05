@@ -204,7 +204,6 @@ async function executeSoak(
     reportProgress();
   }
 
-  // Nothing to compare the baseline with, so it always gets the extra collections.
   const baseline = await readMetrics(cdp, {
     gcPasses: opts.gcPasses && opts.gcPasses + EXTRA_COLLECTIONS,
   });
