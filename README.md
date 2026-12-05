@@ -177,7 +177,7 @@ Set defaults with `use: { soakOptions }` in your config, or with `test.use` in a
 | `clock` | `{ advanceMs: 18_000 }` | How far the virtual clock moves each pass, in ms. `false` turns it off. |
 | `waitForResponse` | unset | URL glob to wait for after each clock move. |
 | `waitForResponseTimeout` | `5000` | How long to wait for that response, in ms. |
-| `gcPasses` | `2` | Garbage collections forced before each reading. |
+| `gcPasses` | `2` | Garbage collections forced before each reading. A reading above the baseline gets up to 3 more. |
 | `progressEveryMs` | `30000` | How often a long run prints its progress. `0` turns it off. |
 | `tracePasses` | `25` | Number of passes at the start that all get a reading. |
 | `sampleEvery` | derived | After that, read every Nth pass. |

@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test';
-import { attachCdp, hasExposeGc, readMetrics } from './cdp.js';
+import { attachCdp, EXTRA_COLLECTIONS, hasExposeGc, readMetrics } from './cdp.js';
 import {
   advanceSoakClock,
   isSoakClockInstalled,
@@ -155,7 +155,8 @@ async function executeSoak(
   }
 
   let responseTimeouts = 0;
-  const read = (): Promise<SoakMetrics> => readMetrics(cdp, { gcPasses: opts.gcPasses });
+  const read = (baseline: SoakMetrics): Promise<SoakMetrics> =>
+    readMetrics(cdp, { gcPasses: opts.gcPasses, baseline });
 
   const startedAt = Date.now();
   let lastReportAt = startedAt;
@@ -203,7 +204,10 @@ async function executeSoak(
     reportProgress();
   }
 
-  const baseline = await read();
+  // Nothing to compare the baseline with, so it always gets the extra collections.
+  const baseline = await readMetrics(cdp, {
+    gcPasses: opts.gcPasses && opts.gcPasses + EXTRA_COLLECTIONS,
+  });
   // Taken on every run with diagnosis on, since the outcome isn't known yet.
   const heap =
     opts.diagnose === 'off'
@@ -231,14 +235,14 @@ async function executeSoak(
       const traced = pass <= opts.tracePasses;
       const sampled = pass % opts.sampleEvery === 0;
       if (pass !== measured && (traced || sampled)) {
-        const sample = await read();
+        const sample = await read(baseline);
         latestMetrics = sample;
         samples.push({ pass, ...sample });
       }
       reportProgress();
     }
 
-    const after = await read();
+    const after = await read(baseline);
     samples.push({ pass: measured, ...after });
 
     const trends = {

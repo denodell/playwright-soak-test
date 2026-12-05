@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A function a bundler took the name from, like a callback passed straight to `addEventListener`, dropped out of the chain, so the report said `Something still references…` instead of naming it. The unnamed function nearest the leaked element now stays in the chain as `(anonymous)`, and the sentence says where it's defined: ``Its callback at `assets/index-BBKRVLXy.js:4:506` still references…``
 - An unnamed function in the heap growth list reads `(anonymous)` rather than `(anonymous)()`
 
+- On Chrome 158, a React flow that ends where it started could read one pass's worth of nodes high now and then, since a pass sometimes took up to three more collections to free. A reading above the baseline now gets up to three more collections before it counts, and the baseline always gets them, so a build without leaks reads 0 every time
+
 ### Added
 
 - `location` on a chain step for a function with no name, with the `url`, `line` and `column` where it's defined, and the `SoakSourceLocation` type
