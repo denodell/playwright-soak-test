@@ -6,19 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `location` on a chain step for a function with no name, with the `url`, `line` and `column` where it's defined, and the `SoakSourceLocation` type
+- `location` on chain steps for unnamed functions, with the file, line and column where each one is defined ([#7](https://github.com/denodell/playwright-soak-test/pull/7))
 
 ### Changed
 
-- Needs Node 20 or later, up from 18, which is past its end of life. Playwright 1.65 needs Node 20 too
+- **Breaking:** Require Node 20 or later ([#9](https://github.com/denodell/playwright-soak-test/pull/9))
 
 ### Fixed
 
-- On Chrome 158, the chain started at `InjectedScript` or `UtilityScript`, which DevTools and Playwright add to the page, and listed Blink's C++ containers by their full names, like `blink::HeapVectorBacking<…>`. The report said `A listener on blink::RegisteredEventListener` instead of `A listener on window`. The chain now starts at the window and leaves those containers out, so it reads `window → EventListener → onResize()` again
-- Any other C++ name in the chain loses its `blink::` part and its template, so `blink::UndoStack` reads `UndoStack`, and a window Chrome names `Window [JSGlobalObject]` reads `Window`
-- A function a bundler took the name from, like a callback passed straight to `addEventListener`, dropped out of the chain, so the report said `Something still references…` instead of naming it. The unnamed function nearest the leaked element now stays in the chain as `(anonymous)`, and the sentence says where it's defined: ``Its callback at `assets/index-BBKRVLXy.js:4:506` still references…``
-- An unnamed function in the heap growth list reads `(anonymous)` rather than `(anonymous)()`
-- On Chrome 158, a React flow that ends where it started could read one pass's worth of nodes high now and then, since a pass sometimes took up to three more collections to free. A reading above the baseline now gets up to three more collections before it counts, and the baseline always gets them, so a build without leaks reads 0 every time
+- Fix leak reports on Chrome 158 naming Chrome's internals, like `blink::RegisteredEventListener`, instead of the code that leaked ([#6](https://github.com/denodell/playwright-soak-test/pull/6))
+- Fix callbacks in minified builds going missing from leak reports. The report now says where they're defined, like `assets/index-B3f9.js:4:506` ([#7](https://github.com/denodell/playwright-soak-test/pull/7))
+- Fix occasional false leaks in React apps on Chrome 158. A reading above the baseline now gets up to three more garbage collections before it counts ([#8](https://github.com/denodell/playwright-soak-test/pull/8))
 
 ## [0.2.0] - 2026-10-12
 
