@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `location` on chain steps for unnamed functions, with the file, line and column where each one is defined ([#7](https://github.com/denodell/playwright-soak-test/pull/7))
+- `location` in `result.diagnosis`, giving the file, line and column of each unnamed function in the chain of references that keeps a leaked element in memory ([#7](https://github.com/denodell/playwright-soak-test/pull/7))
 
 ### Changed
 
