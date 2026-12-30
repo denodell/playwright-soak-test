@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import v8 from 'node:v8';
 import { expect, test } from '@playwright/test';
 import { HeapDiagnostics } from '../../src/heap-capture.js';
+import type { RawHeapSnapshot } from '../../src/heap-snapshot.js';
 import { FakeCdp, fakeTestInfo } from './fakes.js';
+import { chromeText } from './snapshot-builder.js';
 
 // The snapshot work against a fake CDP session, so the ways it can fail can be
 // made to happen on purpose rather than waited for.
@@ -18,12 +21,15 @@ const fixtureText = (name: string): string =>
 const BASELINE = fixtureText('retained-drawer-baseline');
 const AFTER = fixtureText('retained-drawer');
 
+/** The same snapshots laid out the way Chrome writes them, rather than to be read by eye. */
+const asChrome = (text: string): string => chromeText(JSON.parse(text) as RawHeapSnapshot);
+
 /** Streams the baseline fixture first and the leaky one after it. */
-function cdpForRun(): FakeCdp {
+function cdpForRun([baseline, after] = [BASELINE, AFTER]): FakeCdp {
   const cdp = new FakeCdp();
   let taken = 0;
   cdp.handlers['HeapProfiler.takeHeapSnapshot'] = () => {
-    const text = taken++ === 0 ? BASELINE : AFTER;
+    const text = taken++ === 0 ? baseline : after;
     cdp.emit('HeapProfiler.addHeapSnapshotChunk', { chunk: text });
     return {};
   };
@@ -203,4 +209,59 @@ test('a snapshot too big to read is left unread, with the reason', async () => {
   const diagnosis = await heap.build();
   expect(diagnosis.note).toMatch(/^Diagnosis stopped: a snapshot of 1048576MB is over the/);
   expect(fs.readdirSync(dir)).toEqual([]);
+});
+
+/** Runs `work` in a worker with only this much heap left. */
+async function withSpareHeap<T>(bytes: number, work: () => Promise<T>): Promise<T> {
+  const real = v8.getHeapStatistics;
+  v8.getHeapStatistics = () => ({ ...real(), heap_size_limit: bytes, used_heap_size: 0 });
+  try {
+    return await work();
+  } finally {
+    v8.getHeapStatistics = real;
+  }
+}
+
+test("Chrome's own layout gives the same diagnosis, in less heap than JSON.parse needs", async () => {
+  const parsed = await fullRun(
+    new HeapDiagnostics(cdpForRun().asSession(), { label: 'parsed', timeoutMs: 60_000 }),
+  );
+  const texts: [string, string] = [asChrome(BASELINE), asChrome(AFTER)];
+  const heap = new HeapDiagnostics(cdpForRun(texts).asSession(), { label: 'chunks', timeoutMs: 60_000 });
+  // JSON.parse is allowed a tenth of the heap that's left, and here that's well under the file's size.
+  const diagnosis = await withSpareHeap(texts[1]!.length * 4, () => fullRun(heap));
+
+  expect(diagnosis.note).toBeUndefined();
+  expect(diagnosis.detached[0]!.retainerPath.length).toBeGreaterThan(0);
+  expect(diagnosis).toEqual(parsed);
+});
+
+test('a layout only JSON.parse can read still has to fit in the heap', async () => {
+  const heap = new HeapDiagnostics(cdpForRun().asSession(), { label: 'spaced', timeoutMs: 60_000 });
+  const diagnosis = await withSpareHeap(AFTER.length * 4, () => fullRun(heap));
+  expect(diagnosis.note).toMatch(
+    /^Diagnosis stopped: a snapshot has to be read in one go, because its header is not one V8 writes\. It is \d+MB, over the \d+MB of heap this worker has left/,
+  );
+  expect(diagnosis.detached).toEqual([]);
+});
+
+test('names that would fill the heap are left unread', async () => {
+  const raw = JSON.parse(AFTER) as RawHeapSnapshot;
+  raw.strings.push('x'.repeat(100_000));
+  const text = chromeText(raw);
+  const heap = new HeapDiagnostics(cdpForRun([asChrome(BASELINE), text]).asSession(), {
+    label: 'wordy',
+    timeoutMs: 60_000,
+  });
+  const diagnosis = await withSpareHeap(text.length * 4, () => fullRun(heap));
+  expect(diagnosis.note).toMatch(/^Diagnosis stopped: the text in a snapshot is \d+MB, over the/);
+});
+
+test('a snapshot cut short leaves a note', async () => {
+  const text = asChrome(AFTER);
+  const cut: [string, string] = [asChrome(BASELINE), text.slice(0, text.length / 2)];
+  const heap = new HeapDiagnostics(cdpForRun(cut).asSession(), { label: 'cut', timeoutMs: 60_000 });
+  const diagnosis = await fullRun(heap);
+  expect(diagnosis.note).toMatch(/^Diagnosis stopped: .*JSON/);
+  expect(diagnosis.detached).toEqual([]);
 });

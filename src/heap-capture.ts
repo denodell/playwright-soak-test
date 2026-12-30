@@ -5,15 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import v8 from 'node:v8';
 import type { CDPSession, TestInfo } from '@playwright/test';
+import { availableMemoryBytes } from './free-memory.js';
 import { diffDigest, digestBaseline } from './heap-analysis.js';
-import { parseHeapSnapshot } from './heap-snapshot.js';
+import { readHeapSnapshot, UnexpectedLayout } from './heap-reader.js';
+import { parseHeapSnapshot, type HeapSnapshot } from './heap-snapshot.js';
 import type { SoakDiagnosis } from './types.js';
+
+// Reading in chunks and walking the graph peaks at about three times the file size, nearly
+// all of it outside Node's heap. Nothing there stops the system killing the worker.
+const READ_MEMORY_FACTOR = 3.5;
 
 // About four times the file size to parse, plus the text itself while `JSON.parse` runs.
 const PARSE_HEAP_FACTOR = 5;
 
 // The page, the fixtures and the test need the other half.
-const HEAP_SHARE = 0.5;
+const SPARE_SHARE = 0.5;
 
 // Node can't read a longer file into one string, however much heap is left.
 const MAX_TEXT_BYTES = bufferConstants.MAX_STRING_LENGTH;
@@ -89,40 +95,65 @@ async function freeStem(dir: string, label: string): Promise<string> {
   }
 }
 
-/** Largest snapshot this worker can parse, from the heap it has left. */
-export function parseBudgetBytes(): number {
+function spareHeapBytes(): number {
   const stats = v8.getHeapStatistics();
-  const spare = Math.max(0, stats.heap_size_limit - stats.used_heap_size);
-  return (spare * HEAP_SHARE) / PARSE_HEAP_FACTOR;
+  return Math.max(0, stats.heap_size_limit - stats.used_heap_size);
 }
 
-/** Why the pair was left unparsed, or null when they are small enough to read. */
+/** Most text this worker can give `JSON.parse`, from the heap it has left. */
+export function parseBudgetBytes(): number {
+  return (spareHeapBytes() * SPARE_SHARE) / PARSE_HEAP_FACTOR;
+}
+
+/** A size, and what there would have to be more of to raise it. */
+interface ReadBudget {
+  bytes: number;
+  from: 'free memory' | 'heap';
+}
+
+/** Largest snapshot this worker can read in chunks, from the memory the machine has left. */
+export function readBudget(available = availableMemoryBytes()): ReadBudget {
+  // With no way to tell, keep to a size that also fits in the heap.
+  if (available === null) return { bytes: parseBudgetBytes(), from: 'heap' };
+  const memory = (available * SPARE_SHARE) / READ_MEMORY_FACTOR;
+  const heap = spareHeapBytes() * SPARE_SHARE;
+  return memory < heap ? { bytes: memory, from: 'free memory' } : { bytes: heap, from: 'heap' };
+}
+
+const mb = (bytes: number): string => `${Math.round(bytes / 1024 / 1024)}MB`;
+
+const nextStep = (keepSnapshots: boolean): string => keepSnapshots
+  ? 'Both are attached, so DevTools → Memory can still open them'
+  : 'Set keepSnapshots to attach them, and DevTools → Memory can open them instead';
+
+/** Why the pair was left unread, or null when they are small enough. */
 export function oversizeReason(
   bytes: number[],
+  { budget = readBudget(), keepSnapshots = false }: { budget?: ReadBudget; keepSnapshots?: boolean } = {},
+): string | null {
+  const biggest = Math.max(...bytes);
+  if (biggest <= budget.bytes) return null;
+  return `a snapshot of ${mb(biggest)} is over the ${mb(budget.bytes)} this worker can read with the `
+    + `${budget.from} it has left. ${nextStep(keepSnapshots)}`;
+}
+
+/** Why text can't go through `JSON.parse`, or null when it can. `what` starts the sentence. */
+export function unparsableReason(
+  what: string,
+  bytes: number,
   {
     budgetBytes = parseBudgetBytes(),
     maxTextBytes = MAX_TEXT_BYTES,
     keepSnapshots = false,
-  }: OversizeContext = {},
+  }: { budgetBytes?: number; maxTextBytes?: number; keepSnapshots?: boolean } = {},
 ): string | null {
-  const biggest = Math.max(...bytes);
-  const tooLong = biggest > maxTextBytes;
-  if (!tooLong && biggest <= budgetBytes) return null;
-  const mb = (n: number): number => Math.round(n / 1024 / 1024);
+  const tooLong = bytes > maxTextBytes;
+  if (!tooLong && bytes <= budgetBytes) return null;
   // More heap doesn't help with the string limit, so that one is named first.
   const limit = tooLong
-    ? `the ${mb(maxTextBytes)}MB Node can read into one string`
-    : `the ${mb(budgetBytes)}MB of heap this worker has left to read one with`;
-  const next = keepSnapshots
-    ? 'Both are attached, so DevTools → Memory can still open them'
-    : 'Set keepSnapshots to attach them, and DevTools → Memory can open them instead';
-  return `a snapshot of ${mb(biggest)}MB is over ${limit}. ${next}`;
-}
-
-interface OversizeContext {
-  budgetBytes?: number;
-  maxTextBytes?: number;
-  keepSnapshots?: boolean;
+    ? `the ${mb(maxTextBytes)} Node can read into one string`
+    : `the ${mb(budgetBytes)} of heap this worker has left to read it with`;
+  return `${what} is ${mb(bytes)}, over ${limit}. ${nextStep(keepSnapshots)}`;
 }
 
 export interface HeapDiagnosticsOptions {
@@ -217,6 +248,26 @@ export class HeapDiagnostics {
     });
   }
 
+  private async readSnapshot(file: string, onChunk: () => void): Promise<HeapSnapshot> {
+    const { keepSnapshots } = this.options;
+    const check = (what: string, bytes: number): void => {
+      const reason = unparsableReason(what, bytes, { keepSnapshots });
+      if (reason) throw new Error(reason);
+    };
+    try {
+      // The names in a snapshot still go in the heap, and running out of that ends the worker.
+      return readHeapSnapshot(file, {
+        onChunk,
+        onStrings: (bytes) => check('the text in a snapshot', bytes),
+      });
+    } catch (error) {
+      if (!(error instanceof UnexpectedLayout)) throw error;
+      // `JSON.parse` reads any layout, or says what's wrong with a damaged file.
+      check(`a snapshot has to be read in one go, because ${error.message}. It`, (await fsp.stat(file)).size);
+      return parseHeapSnapshot(await fsp.readFile(file, 'utf8'));
+    }
+  }
+
   async build(): Promise<SoakDiagnosis> {
     const diff = await this.stage(async (budget) => {
       const { files } = this;
@@ -224,7 +275,8 @@ export class HeapDiagnostics {
         throw new Error('both snapshots are needed for a diff');
       }
 
-      // `JSON.parse` can't be interrupted, so the time limit is checked between steps.
+      // Nothing here gives a timer the chance to fire, so the time limit is checked between
+      // chunks and between steps.
       const deadline = Date.now() + budget.ms;
       const outOfTime = (): boolean => Date.now() > deadline;
       const guard = (step: string): void => {
@@ -239,11 +291,11 @@ export class HeapDiagnostics {
 
       // The baseline is reduced to a digest first, so only one snapshot is in memory at a time.
       const before = digestBaseline(
-        parseHeapSnapshot(await fsp.readFile(files.baseline, 'utf8')),
+        await this.readSnapshot(files.baseline, () => guard('Parsing the baseline snapshot')),
       );
       guard('Parsing the baseline snapshot');
 
-      const after = parseHeapSnapshot(await fsp.readFile(files.after, 'utf8'));
+      const after = await this.readSnapshot(files.after, () => guard('Parsing the second snapshot'));
       guard('Parsing the second snapshot');
 
       return diffDigest(before, after, { outOfTime, limit: budget.limit });
