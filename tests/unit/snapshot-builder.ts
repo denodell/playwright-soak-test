@@ -84,6 +84,27 @@ export function rawSnapshot(graph: Record<string, NodeSpec>): RawHeapSnapshot {
   };
 }
 
+/** The compact text Chrome writes, which `readHeapSnapshot` can read in chunks. */
+export function chromeText(raw: RawHeapSnapshot): string {
+  const { meta } = raw.snapshot;
+  const counts = {
+    node_count: raw.nodes.length / meta.node_fields.length,
+    edge_count: raw.edges.length / meta.edge_fields.length,
+  };
+  return [
+    `{"snapshot":${JSON.stringify({ meta, ...counts })}`,
+    `"nodes":[${raw.nodes.join()}]`,
+    `"edges":[${raw.edges.join()}]`,
+    '"trace_function_infos":[]',
+    '"trace_tree":[]',
+    '"samples":[]',
+    `"locations":[${(raw.locations ?? []).join()}]`,
+    // Chrome 158 added this one, and it has negative numbers in it.
+    '"scopes":[6,-2,0,0,0]',
+    `"strings":${JSON.stringify(raw.strings)}}`,
+  ].join(',\n');
+}
+
 export function snapshot(graph: Record<string, NodeSpec>): HeapSnapshot {
   return new HeapSnapshot(rawSnapshot(graph));
 }

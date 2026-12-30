@@ -43,6 +43,9 @@ export type HeapEdgeType =
   | 'weak'
   | (string & {});
 
+/** `JSON.parse` gives a plain array, and `readHeapSnapshot` a typed one. */
+export type NumberList = number[] | Uint32Array | Float64Array;
+
 export interface RawHeapSnapshot {
   snapshot: {
     meta: {
@@ -55,11 +58,11 @@ export interface RawHeapSnapshot {
     node_count?: number;
     edge_count?: number;
   };
-  nodes: number[];
-  edges: number[];
+  nodes: NumberList;
+  edges: NumberList;
   strings: string[];
   /** Missing on older snapshots. */
-  locations?: number[];
+  locations?: NumberList;
 }
 
 /** Lines and columns count from 1. */
@@ -93,6 +96,10 @@ export const ANONYMOUS = '(anonymous)';
 /** The value the `detachedness` node field carries for a node off the page. */
 export const DETACHED = 2;
 
+function isNumberList(value: unknown): boolean {
+  return Array.isArray(value) || ArrayBuffer.isView(value);
+}
+
 function typeNames(entry: string[] | string | undefined): string[] {
   return Array.isArray(entry) ? entry : [];
 }
@@ -109,8 +116,8 @@ export class HeapSnapshot {
   readonly nodeCount: number;
   readonly edgeCount: number;
 
-  private readonly nodes: number[];
-  private readonly edges: number[];
+  private readonly nodes: NumberList;
+  private readonly edges: NumberList;
   private readonly strings: string[];
 
   private readonly nodeFieldCount: number;
@@ -130,7 +137,7 @@ export class HeapSnapshot {
   private readonly edgeNameAt: number;
   private readonly edgeTargetAt: number;
 
-  private readonly locations: number[];
+  private readonly locations: NumberList;
   private readonly locationFieldCount: number;
   private readonly locationAt: { object: number; script: number; line: number; column: number };
   private locationOfNode: Map<number, number> | null = null;
@@ -145,7 +152,7 @@ export class HeapSnapshot {
 
   constructor(raw: RawHeapSnapshot) {
     const meta = raw.snapshot?.meta;
-    if (!meta || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
+    if (!meta || !isNumberList(raw.nodes) || !isNumberList(raw.edges)) {
       throw new Error('[playwright-soak-test] not a V8 heap snapshot');
     }
 

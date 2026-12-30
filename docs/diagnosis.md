@@ -91,9 +91,13 @@ If the snapshot work takes longer than `diagnoseTimeout`, the diagnosis is dropp
 
 ## Snapshot size
 
-Each snapshot is read with `JSON.parse`, which needs about four times the file size in memory. Only one snapshot is in memory at a time. The baseline is cut down to the counts the comparison needs before the second one is read. For scale, an 800,000-node snapshot is 43MB and takes under a second to read.
+Each snapshot is read a few megabytes at a time. Reading one and searching it takes about three times the file size in memory, nearly all of it outside Node's heap. Only one snapshot is in memory at a time. The baseline is cut down to the counts the comparison needs before the second one is read. For scale, an 800,000-node snapshot is 54MB and takes about half a second to read. One with 4 million nodes is 270MB and takes about two seconds.
 
-The largest snapshot it will read depends on how much memory the test worker has left. Raising `--max-old-space-size` raises the limit, up to about 512MB, which is the longest string Node can read a file into. Past that, the snapshots aren't read at all, rather than risk crashing the test run. The note says which limit it hit, and if `keepSnapshots` is off, it suggests turning it on so you can open the files in DevTools yourself.
+The largest snapshot it will read depends on how much memory is free when the run ends, in the container if there is one. It reads files up to a seventh of that, so 2GB free is enough for a 290MB snapshot. macOS reports very little memory as free, so there it goes by half of what the machine has. A snapshot also can't be larger than half the heap the test worker has left, which is about 1GB with Node's usual 2GB limit. Raising `--max-old-space-size` raises that one.
+
+Past either limit, the snapshots aren't read at all, rather than risk the system killing the test run. The note says which limit it hit, and if `keepSnapshots` is off, it suggests turning it on so you can open the files in DevTools yourself.
+
+If a version of Chrome lays the file out in a way the reader doesn't know, it's read in one go with `JSON.parse` instead. That needs about five times the file size in heap, so the limit is about 200MB with Node's usual heap, and never more than 512MB, which is the longest string Node can hold.
 
 ## Chromium quirks
 

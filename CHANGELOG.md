@@ -2,6 +2,17 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Heap snapshots are read in chunks instead of with one `JSON.parse`, so reading one takes half the memory for a 54MB file, and about a third for a 270MB one. The size limit now comes from the memory the machine or container has free
+
+### Fixed
+
+- Fix large apps getting no diagnosis. A snapshot over about 200MB used to be skipped with Node's usual heap limit, and one over 512MB always was
+- Fix the test run being killed in a container without enough memory to read a snapshot. The snapshot is now left unread, with a note
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
