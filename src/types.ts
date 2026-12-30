@@ -63,6 +63,10 @@ export interface SoakOptions {
   /**
    * Collections forced before each reading. Default 2; the second matters on framework apps.
    * A reading above the baseline gets up to three more.
+   *
+   * If you don't set it, a reading between the first and last stops after one when the
+   * counts are exactly where the readings before it were heading. Set it, even to 2, to
+   * get the full number every time.
    */
   gcPasses?: number;
   /** Passes read individually at the start of the run. Default 25. */

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   classifyShape,
+  expectedCounts,
   formatElapsed,
   formatPercent,
   formatPerPass,
@@ -184,6 +185,39 @@ test.describe('the heap floor', () => {
   test('draws once the growth clears the floor', () => {
     expect(heapLine(6.24)).toContain('█');
     expect(heapLine(10)).toContain('█');
+  });
+});
+
+test.describe('expectedCounts', () => {
+  const readings = (...counts: Array<[pass: number, nodes: number, listeners?: number]>): SoakSample[] =>
+    counts.map(([pass, nodes, listeners = 5]) => ({ pass, nodes, listeners, heap: 0, documents: 1 }));
+
+  test('expects the baseline again until something grows', () => {
+    expect(expectedCounts(readings([0, 60]), 1)).toEqual({ nodes: 60, listeners: 5 });
+    expect(expectedCounts(readings([0, 60], [1, 60]), 2)).toEqual({ nodes: 60, listeners: 5 });
+  });
+
+  test('carries a steady climb on, however many passes apart the readings are', () => {
+    const steady = readings([0, 60, 5], [24, 1020, 29], [25, 1060, 30]);
+    expect(expectedCounts(steady, 32)).toEqual({ nodes: 1340, listeners: 37 });
+    const wider = readings([24, 1020, 29], [25, 1060, 30], [32, 1340, 37]);
+    expect(expectedCounts(wider, 40)).toEqual({ nodes: 1660, listeners: 45 });
+  });
+
+  test('carries a steady fall on too', () => {
+    expect(expectedCounts(readings([1, 900], [2, 880], [3, 860]), 4)?.nodes).toBe(840);
+  });
+
+  test('expects nothing after a single gap of growth, since that may be a one-off', () => {
+    expect(expectedCounts(readings([0, 60], [1, 263]), 2)).toBeUndefined();
+    expect(expectedCounts(readings([4, 60], [5, 60], [6, 263]), 7)).toBeUndefined();
+    expect(expectedCounts(readings([5, 60], [6, 263], [7, 263]), 8)).toBeUndefined();
+    // Level again, so it's back to one collection a reading.
+    expect(expectedCounts(readings([6, 263], [7, 263], [8, 263]), 9)?.nodes).toBe(263);
+  });
+
+  test('needs both counts to be steady', () => {
+    expect(expectedCounts(readings([1, 60, 5], [2, 60, 5], [3, 60, 6]), 4)).toBeUndefined();
   });
 });
 

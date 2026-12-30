@@ -1,4 +1,29 @@
-import type { SoakSample, SoakTrend } from './types.js';
+import type { SoakMetrics, SoakSample, SoakTrend } from './types.js';
+
+export type SoakCounts = Pick<SoakMetrics, 'nodes' | 'listeners'>;
+
+/**
+ * What the counts should be at `pass` if they carry on as they have been, or
+ * undefined when the last two gaps between readings didn't grow at the same rate.
+ *
+ * One gap isn't enough to go on. If a flow keeps one panel for good, the next
+ * panel to be slow to free looks like the same growth again.
+ */
+export function expectedCounts(samples: SoakSample[], pass: number): SoakCounts | undefined {
+  const [last, previous, earlier] = samples.slice(-3).reverse();
+
+  const expect = (key: keyof SoakCounts): number | undefined => {
+    const rate = (from?: SoakSample, to?: SoakSample): number =>
+      from && to ? (to[key] - from[key]) / (to.pass - from.pass) : 0;
+    const latest = rate(previous, last);
+    if (latest !== rate(earlier, previous)) return undefined;
+    return last![key] + latest * (pass - last!.pass);
+  };
+
+  const nodes = expect('nodes');
+  const listeners = expect('listeners');
+  return nodes === undefined || listeners === undefined ? undefined : { nodes, listeners };
+}
 
 export function linearFit(points: Array<{ x: number; y: number }>): { slope: number; r2: number } {
   const n = points.length;

@@ -8,7 +8,14 @@ import {
 } from './clock.js';
 import { buildFailureMessage } from './diagnose.js';
 import { HeapDiagnostics } from './heap-capture.js';
-import { formatCount, formatElapsed, formatSigned, percentGrowth, trendOf } from './stats.js';
+import {
+  expectedCounts,
+  formatCount,
+  formatElapsed,
+  formatSigned,
+  percentGrowth,
+  trendOf,
+} from './stats.js';
 import type {
   ResolvedSoakOptions,
   SoakAction,
@@ -155,8 +162,9 @@ async function executeSoak(
   }
 
   let responseTimeouts = 0;
-  const read = (baseline: SoakMetrics): Promise<SoakMetrics> =>
-    readMetrics(cdp, { gcPasses: opts.gcPasses, baseline });
+  // `opts` has the default filled in, so only `options` can say. A number someone chose
+  // is used for every reading.
+  const gcPassesSet = options.gcPasses != null;
 
   const startedAt = Date.now();
   let lastReportAt = startedAt;
@@ -234,14 +242,18 @@ async function executeSoak(
       const traced = pass <= opts.tracePasses;
       const sampled = pass % opts.sampleEvery === 0;
       if (pass !== measured && (traced || sampled)) {
-        const sample = await read(baseline);
+        const sample = await readMetrics(cdp, {
+          gcPasses: opts.gcPasses,
+          baseline,
+          expected: gcPassesSet ? undefined : expectedCounts(samples, pass),
+        });
         latestMetrics = sample;
         samples.push({ pass, ...sample });
       }
       reportProgress();
     }
 
-    const after = await read(baseline);
+    const after = await readMetrics(cdp, { gcPasses: opts.gcPasses, baseline });
     samples.push({ pass: measured, ...after });
 
     const trends = {

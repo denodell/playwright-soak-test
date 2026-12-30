@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Force fewer garbage collections during a run, which makes runs on large pages faster. A reading between the first and last now stops after one collection when the node and listener counts are exactly where the readings before it were heading, and gets as many as before when they aren't. Set `gcPasses`, even to its default of `2`, to keep the old number for every reading
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
