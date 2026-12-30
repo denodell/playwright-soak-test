@@ -3,7 +3,7 @@ import {
   buildRetainerPath,
   diffSnapshots,
   growthNameOf,
-  pathForClass,
+  pathForNode,
   shortElementName,
 } from '../../src/heap-analysis.js';
 import { parseHeapSnapshot } from '../../src/heap-snapshot.js';
@@ -107,7 +107,7 @@ test.describe('a leak the GC roots reach first', () => {
   });
 
   test('so the walk asks for a route through the page first', () => {
-    expect(pathForClass(snapshot, new Map(), 'Detached <section>')).toEqual([
+    expect(pathForNode(snapshot, SECTION)).toEqual([
       { node: 'Window', edge: { type: 'property', name: '__panel' } },
       { node: 'openPanel', kind: 'closure', edge: { type: 'context', name: 'panel' } },
       { node: '<section class="panel">' },

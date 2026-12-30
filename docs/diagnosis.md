@@ -65,6 +65,8 @@ A minified build also takes the names out of functions that don't need them, lik
 
 The line and column are in the built file, so the build's source map gives you the line in your own code. Unnamed functions further up the chain usually belong to a framework, so they're still left out.
 
+A kind of element can be in memory for more than one reason. A page might keep one closed `<section>` on purpose and leak another every pass. The chain shown is the one whose count grew most between the two snapshots, so the one kept on purpose isn't blamed, even if it grew a little too.
+
 A code-split chunk adds its own `Module` and `Generator` objects between the file that imports it and the code inside it. These are left out of the chain, so a lazy-loaded panel reads the same as one in the main bundle.
 
 ## Keeping the snapshots
@@ -78,6 +80,8 @@ test.use({ soakOptions: { keepSnapshots: true } });
 ```sh
 npx playwright show-report
 ```
+
+It also makes the run slower. To let DevTools match objects between the two files, V8 has to keep track of every object it moves after the baseline, and a flow that creates and drops a lot of objects can take several times as long. Turn it on for the test you're looking into, and not for the whole suite.
 
 Without `keepSnapshots`, both files are deleted once they've been read. A real app's two snapshots add up to hundreds of megabytes, which is a lot to upload from CI for every failing test.
 

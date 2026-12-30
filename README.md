@@ -183,7 +183,7 @@ Set defaults with `use: { soakOptions }` in your config, or with `test.use` in a
 | `sampleEvery` | derived | After that, read every Nth pass. |
 | `label` | test title | Name shown in the report. |
 | `diagnose` | `'on-failure'` | When to take heap snapshots and name what leaked: `'on-failure'`, `'always'` or `'off'`. |
-| `keepSnapshots` | `false` | Attach both heap snapshots to the test result, so you can open them in DevTools. |
+| `keepSnapshots` | `false` | Attach both heap snapshots to the test result, so you can open them in DevTools. Slows down flows that create a lot of objects. |
 | `diagnoseTimeout` | `60000` | How long the snapshot work can take, in ms, before it's skipped. |
 
 With `diagnose` on, every run takes a snapshot at the baseline, because it can't know yet whether the run will fail. On a real app that adds a few seconds to each run. Set `diagnose: 'off'` if you don't need it.

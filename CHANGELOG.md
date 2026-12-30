@@ -2,6 +2,13 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Fix pages running slower for the rest of a run after the baseline heap snapshot, most of all in flows that create and drop a lot of objects. Runs with `keepSnapshots` on still pay this cost, because DevTools needs it to compare the two files
+- Fix leak reports naming a cache the page keeps on purpose when the same kind of element leaks somewhere else. The chain is now the one that grew most
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
