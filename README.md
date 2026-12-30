@@ -137,7 +137,9 @@ test('the dashboard drawer does not leak', async ({ page, soak }) => {
 });
 ```
 
-`waitForResponse` makes each pass wait for the request the clock sets off, so the next pass doesn't start before the response arrives. If it doesn't arrive within `waitForResponseTimeout`, the pass moves on and `result.responseTimeouts` goes up by one.
+`waitForResponse` makes each pass wait for the request the clock sets off, so the next pass doesn't start before the response arrives. If it doesn't arrive, the pass moves on and `result.responseTimeouts` goes up by one.
+
+A pass moves on early when there's nothing left to wait for: the page has no requests on the way, and hasn't started one for at least 250ms. That's how a 30-second poller gets through the passes where it doesn't poll. A few waits still last the full `waitForResponseTimeout`: the pass before the baseline reading, the last pass, warmup passes until the first response arrives, and every pass if the page has web workers or the clock is off.
 
 Make the fixture data the same size as a real response. A one-item stub can come back clean when the real response leaks.
 
@@ -176,7 +178,7 @@ Set defaults with `use: { soakOptions }` in your config, or with `test.use` in a
 | `heapThresholdPercent` | `null` | How much the JS heap can grow, as a percentage. `null` reports the heap but doesn't fail on it. |
 | `clock` | `{ advanceMs: 18_000 }` | How far the virtual clock moves each pass, in ms. `false` turns it off. |
 | `waitForResponse` | unset | URL glob to wait for after each clock move. |
-| `waitForResponseTimeout` | `5000` | How long to wait for that response, in ms. |
+| `waitForResponseTimeout` | `5000` | The longest to wait for that response, in ms. A pass moves on sooner once the page's requests have stopped. |
 | `gcPasses` | `2` | Garbage collections forced before each reading. A reading above the baseline gets up to 3 more. |
 | `progressEveryMs` | `30000` | How often a long run prints its progress. `0` turns it off. |
 | `tracePasses` | `25` | Number of passes at the start that all get a reading. |

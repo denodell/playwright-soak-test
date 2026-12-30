@@ -79,7 +79,11 @@ export interface SoakOptions {
    * the clock fakes timers and leaves the network alone.
    */
   waitForResponse?: string | RegExp | ((response: Response) => boolean);
-  /** Timeout for `waitForResponse`, in ms. Default 5,000. */
+  /**
+   * The longest to wait for that response, in ms. Default 5,000. A pass moves on
+   * sooner once the page has no requests on the way, apart from the ones right
+   * before the baseline and the last reading.
+   */
   waitForResponseTimeout?: number;
   /** Name used in the failure message and the reporter. Defaults to the test title. */
   label?: string;
@@ -203,7 +207,7 @@ export interface SoakResult {
   clock: { enabled: boolean; advanceMs: number; virtualElapsedMs: number | null };
   /** Whether `--js-flags=--expose-gc` was present, which is what makes collection reliable. */
   exposeGc: boolean;
-  /** Responses that timed out, when `waitForResponse` is set. */
+  /** Passes in which no matching response arrived, when `waitForResponse` is set. */
   responseTimeouts: number;
   /** What the heap snapshots found. Absent when diagnosis was off or not wanted. */
   diagnosis?: SoakDiagnosis;

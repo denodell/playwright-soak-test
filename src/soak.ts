@@ -8,6 +8,7 @@ import {
 } from './clock.js';
 import { buildFailureMessage } from './diagnose.js';
 import { HeapDiagnostics } from './heap-capture.js';
+import { ResponseWait } from './response-wait.js';
 import { formatCount, formatElapsed, formatSigned, percentGrowth, trendOf } from './stats.js';
 import type {
   ResolvedSoakOptions,
@@ -154,7 +155,6 @@ async function executeSoak(
     );
   }
 
-  let responseTimeouts = 0;
   const read = (baseline: SoakMetrics): Promise<SoakMetrics> =>
     readMetrics(cdp, { gcPasses: opts.gcPasses, baseline });
 
@@ -182,46 +182,53 @@ async function executeSoak(
     );
   };
 
-  const onePass = async (): Promise<void> => {
-    const landed =
-      opts.waitForResponse === undefined
-        ? null
-        : page
-          .waitForResponse(opts.waitForResponse, { timeout: opts.waitForResponseTimeout })
-          .catch(() => {
-            responseTimeouts++;
-            return null;
-          });
+  const responses =
+    opts.waitForResponse === undefined
+      ? null
+      : new ResponseWait(page, {
+        match: opts.waitForResponse,
+        timeoutMs: opts.waitForResponseTimeout,
+        // A timeout of 0 asks to wait for as long as it takes.
+        canEndEarly: Boolean(opts.clock) && opts.waitForResponseTimeout > 0,
+      });
 
+  const onePass = async (): Promise<void> => {
+    const landed = responses?.begin();
     await action();
     if (opts.clock) await advanceSoakClock(page, opts.clock.advanceMs);
-    if (landed) await landed;
+    // The verdict rests on the readings after these two passes, so neither is cut short.
+    const beforeKeyReading = done === opts.warmup - 1 || done === opts.passes - 1;
+    // Until one response has arrived, there's no telling how late they start.
+    const unproven = done < opts.warmup && !responses?.seen;
+    await landed?.(beforeKeyReading || unproven);
   };
 
-  for (let i = 0; i < opts.warmup; i++) {
-    await onePass();
-    done++;
-    reportProgress();
-  }
+  let heap: HeapDiagnostics | null = null;
 
-  const baseline = await readMetrics(cdp, {
-    gcPasses: opts.gcPasses && opts.gcPasses + EXTRA_COLLECTIONS,
-  });
-  // Taken on every run with diagnosis on, since the outcome isn't known yet.
-  const heap =
-    opts.diagnose === 'off'
-      ? null
-      : new HeapDiagnostics(cdp, {
-        label: opts.label,
-        timeoutMs: opts.diagnoseTimeout,
-        keepSnapshots: opts.keepSnapshots,
-        testInfo,
-        ...(testInfo ? { testTimeLeftMs: testTimeLeftMs(testInfo) } : {}),
-      });
-  await heap?.captureBaseline();
-
-  // A flow that throws would otherwise leave the baseline snapshot on disk.
+  // A flow that throws would otherwise leave the baseline snapshot on disk, and the page
+  // with listeners on it.
   try {
+    for (let i = 0; i < opts.warmup; i++) {
+      await onePass();
+      done++;
+      reportProgress();
+    }
+
+    const baseline = await readMetrics(cdp, {
+      gcPasses: opts.gcPasses && opts.gcPasses + EXTRA_COLLECTIONS,
+    });
+    // Taken on every run with diagnosis on, since the outcome isn't known yet.
+    heap =
+      opts.diagnose === 'off'
+        ? null
+        : new HeapDiagnostics(cdp, {
+          label: opts.label,
+          timeoutMs: opts.diagnoseTimeout,
+          keepSnapshots: opts.keepSnapshots,
+          testInfo,
+          ...(testInfo ? { testTimeLeftMs: testTimeLeftMs(testInfo) } : {}),
+        });
+    await heap?.captureBaseline();
 
     baselineMetrics = baseline;
     latestMetrics = baseline;
@@ -239,6 +246,15 @@ async function executeSoak(
         samples.push({ pass, ...sample });
       }
       reportProgress();
+    }
+
+    if (responses && !responses.seen) {
+      warnOnce(
+        `waitForResponse ${String(opts.waitForResponse)}`,
+        `No response matched \`waitForResponse\` in any of the ${formatCount(opts.passes)} passes` +
+        ` of "${opts.label}". Check the pattern against the URL your app requests, and that the` +
+        ' request gets a response.',
+      );
     }
 
     const after = await read(baseline);
@@ -307,7 +323,7 @@ async function executeSoak(
         virtualElapsedMs: clockInstalled ? await virtualElapsedMs(page) : null,
       },
       exposeGc,
-      responseTimeouts,
+      responseTimeouts: responses?.misses ?? 0,
       ...(diagnosis ? { diagnosis } : {}),
     };
 
@@ -322,6 +338,7 @@ async function executeSoak(
 
     return result;
   } finally {
+    responses?.dispose();
     await heap?.discard();
   }
 }
