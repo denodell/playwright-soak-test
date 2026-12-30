@@ -37,7 +37,12 @@ function withTimeout<T>(work: Promise<T>, { ms, limit }: Budget, what: string): 
 }
 
 /** Streamed to disk, since a real app's snapshot runs to hundreds of megabytes. */
-async function captureSnapshot(cdp: CDPSession, file: string, budget: Budget): Promise<void> {
+async function captureSnapshot(
+  cdp: CDPSession,
+  file: string,
+  budget: Budget,
+  keepIds: boolean,
+): Promise<void> {
   await cdp.send('HeapProfiler.enable');
   await cdp.send('HeapProfiler.collectGarbage');
 
@@ -61,6 +66,10 @@ async function captureSnapshot(cdp: CDPSession, file: string, budget: Budget): P
     );
   } finally {
     cdp.off('HeapProfiler.addHeapSnapshotChunk', onChunk);
+    // After a snapshot, V8 updates an id for every object it moves, which can make the page
+    // many times slower for the rest of the run. Disabling drops the ids. It isn't waited for,
+    // because a snapshot that ran past its budget is still going.
+    if (!keepIds) cdp.send('HeapProfiler.disable').catch(() => { });
     if (failures.length) stream.destroy();
     else await new Promise<void>((resolve) => stream.end(() => resolve()));
   }
@@ -199,10 +208,15 @@ export class HeapDiagnostics {
     }
   }
 
+  private capture(file: string, budget: Budget): Promise<void> {
+    // DevTools matches objects by id when it compares two snapshots, so kept ones need them.
+    return captureSnapshot(this.cdp, file, budget, this.options.keepSnapshots ?? false);
+  }
+
   captureBaseline(): Promise<unknown> {
     return this.stage(async (budget) => {
       this.files = await this.prepareFiles();
-      await captureSnapshot(this.cdp, this.files.baseline, budget);
+      await this.capture(this.files.baseline, budget);
       this.captured.baseline = true;
     });
   }
@@ -212,7 +226,7 @@ export class HeapDiagnostics {
       if (!this.files || !this.captured.baseline) {
         throw new Error('the baseline snapshot was not taken');
       }
-      await captureSnapshot(this.cdp, this.files.after, budget);
+      await this.capture(this.files.after, budget);
       this.captured.after = true;
     });
   }

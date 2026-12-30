@@ -83,6 +83,15 @@ export interface RetainerStep {
   edge: { type: HeapEdgeType; name: string } | null;
 }
 
+export interface Reached {
+  /** What holds each node on its shortest way out. A starting point holds itself, and -1 is unreached. */
+  holder: Int32Array;
+  /** The edge from that holder. */
+  viaEdge: Int32Array;
+  /** The targets that could be reached, nearest first. */
+  found: number[];
+}
+
 /** The root of every snapshot, and where a retainer walk ends. */
 export const ROOT_NODE = 0;
 
@@ -197,7 +206,7 @@ export class HeapSnapshot {
     return this.strings[this.nodes[node * this.nodeFieldCount + this.nodeNameAt]!] ?? '';
   }
 
-  /** Stable across snapshots of the same page, so a new id means a new object. */
+  /** Only stable from one snapshot to the next if `HeapProfiler` stayed on in between. */
   nodeId(node: number): number {
     return this.nodes[node * this.nodeFieldCount + this.nodeIdAt]!;
   }
@@ -299,6 +308,59 @@ export class HeapSnapshot {
     this.retainerFirst = first;
     this.retainerNode = retainerNode;
     this.retainerEdge = retainerEdge;
+  }
+
+  /**
+   * The shortest way out to every target in one pass, from the root and anything `startAt` picks.
+   * `rank` puts a node off until everything ranked lower has been reached. Weak edges are skipped.
+   */
+  reachAll(
+    targets: number[],
+    {
+      startAt,
+      rank,
+    }: { startAt: (node: number) => boolean; rank: (node: number) => number },
+  ): Reached {
+    const holder = new Int32Array(this.nodeCount).fill(-1);
+    const viaEdge = new Int32Array(this.nodeCount);
+    const order = new Uint32Array(this.nodeCount);
+    const weak = this.edgeTypes.indexOf('weak');
+    const later: number[][] = [];
+    const found: number[] = [];
+    const wanted = new Uint8Array(this.nodeCount);
+    for (const node of targets) wanted[node] = 1;
+    let count = 0;
+
+    // A starting point is its own holder.
+    for (let node = 0; node < this.nodeCount; node++) {
+      if (node !== ROOT_NODE && !startAt(node)) continue;
+      holder[node] = node;
+      order[count++] = node;
+    }
+
+    for (let head = 0; found.length < targets.length; ) {
+      while (head < count && found.length < targets.length) {
+        const from = order[head++]!;
+        if (wanted[from]) found.push(from);
+        const end = this.firstEdge[from + 1]!;
+        for (let edge = this.firstEdge[from]!; edge < end; edge++) {
+          const to = this.edgeTarget(edge);
+          if (holder[to] !== -1) continue;
+          if (this.edges[edge * this.edgeFieldCount + this.edgeTypeAt] === weak) continue;
+          holder[to] = from;
+          viaEdge[to] = edge;
+          const wait = rank(to);
+          if (wait) (later[wait] ??= []).push(to);
+          else order[count++] = to;
+        }
+      }
+      const next = later.findIndex((nodes) => nodes?.length);
+      if (next < 0) break;
+      for (const node of later[next]!) order[count++] = node;
+      later[next] = [];
+    }
+
+    return { holder, viaEdge, found };
   }
 
   /** Shortest chain back to the root, leaf first, or null. Weak edges are skipped. */

@@ -350,3 +350,37 @@ test('a snapshot folder that cannot be written leaves a note rather than failing
   expect(result.diagnosis!.note).toMatch(/^Diagnosis stopped: /);
   expect(result.diagnosis!.detached).toEqual([]);
 });
+
+test('a removed element the page keeps on purpose is not blamed for the leak', async ({ page, soak }) => {
+  await page.goto('/fixed/');
+  await page.evaluate(() => {
+    const removedSection = (): HTMLElement => {
+      const section = document.createElement('section');
+      document.body.appendChild(section);
+      section.remove();
+      return section;
+    };
+    const w = window as unknown as { legitCache: HTMLElement[]; flow: () => void };
+    w.legitCache = [removedSection()];
+    let passes = 0;
+    w.flow = () => {
+      // The cache grows a little as well, which on its own would be fine.
+      if (++passes === 10) w.legitCache.push(removedSection());
+      const panel = removedSection();
+      window.addEventListener('resize', function onResize() {
+        return panel;
+      });
+    };
+  });
+
+  const result = await soak.measure(() =>
+    page.evaluate(() => (window as unknown as { flow: () => void }).flow()));
+
+  // One listener a pass, exactly, so the forced collections still work after the snapshot.
+  expect(result.trends.listeners.total).toBe(PASSES - result.warmup);
+  const section = result.diagnosis!.detached.find((d) => d.className === 'Detached <section>')!;
+  expect(section.delta).toBe(PASSES - result.warmup + 1);
+  expect(section.retainerPath.map((hop) => hop.node)).toEqual([
+    'Window', 'EventListener', 'onResize', '<section>',
+  ]);
+});

@@ -42,38 +42,45 @@ export function growthNameOf(snapshot: HeapSnapshot, node: number): string | nul
   return name;
 }
 
-/** What the diff needs from the baseline, so the snapshot itself can be dropped. */
-export interface BaselineDigest {
+interface NameCounts {
   detached: Map<string, number>;
   growth: Map<string, number>;
-  detachedIds: Map<string, Set<number>>;
+  detachedNodes: number[];
 }
 
-function countNames(snapshot: HeapSnapshot, collectIds: boolean): BaselineDigest {
+/** What the diff needs from the baseline, so the snapshot itself can be dropped. */
+export interface BaselineDigest extends Omit<NameCounts, 'detachedNodes'> {
+  chains: ChainTree;
+  held: HeldByChain;
+}
+
+function countNames(snapshot: HeapSnapshot): NameCounts {
   const detached = new Map<string, number>();
   const growth = new Map<string, number>();
-  const detachedIds = new Map<string, Set<number>>();
+  const detachedNodes: number[] = [];
 
   for (let node = 0; node < snapshot.nodeCount; node++) {
     const className = detachedClassOf(snapshot, node);
     if (className !== null) {
       detached.set(className, (detached.get(className) ?? 0) + 1);
-      if (collectIds) {
-        let ids = detachedIds.get(className);
-        if (!ids) detachedIds.set(className, (ids = new Set()));
-        ids.add(snapshot.nodeId(node));
-      }
+      detachedNodes.push(node);
       continue;
     }
     const name = growthNameOf(snapshot, node);
     if (name !== null) growth.set(name, (growth.get(name) ?? 0) + 1);
   }
 
-  return { detached, growth, detachedIds };
+  return { detached, growth, detachedNodes };
 }
 
 export function digestBaseline(baseline: HeapSnapshot): BaselineDigest {
-  return countNames(baseline, true);
+  const { detached, growth, detachedNodes } = countNames(baseline);
+  const chains = new ChainTree();
+  // Most pages have nothing detached at the baseline, and so no chains to follow.
+  const held = detachedNodes.length
+    ? countByChain(baseline, detachedNodes, chains, 'baseline')
+    : new Map();
+  return { detached, growth, chains, held };
 }
 
 // Blink puts these between every listener and its callback. `EventListener` stays,
@@ -312,29 +319,193 @@ function namedEdge(
   return undefined;
 }
 
-/** Prefers a node that wasn't in the baseline, so the path leads to something this run made. */
-function representativeNode(
-  after: HeapSnapshot,
-  baselineIds: Set<number> | undefined,
-  className: string,
-): number | null {
-  let fallback: number | null = null;
-  for (let node = 0; node < after.nodeCount; node++) {
-    if (detachedClassOf(after, node) !== className) continue;
-    fallback ??= node;
-    if (!baselineIds?.has(after.nodeId(node))) return node;
-  }
-  return fallback;
+/** Nodes of one class that share a chain. */
+interface Held {
+  count: number;
+  /** The one nearest the root, to stand for the rest. */
+  node: number;
 }
 
-export function pathForClass(
-  after: HeapSnapshot,
-  baselineIds: Map<string, Set<number>>,
-  className: string,
-): SoakRetainerHop[] {
-  const node = representativeNode(after, baselineIds.get(className), className);
-  if (node === null) return [];
+/** Detached class, then the chain's id in the tree. */
+type HeldByChain = Map<string, Map<number, Held>>;
 
+const NO_HOLDER = 'unreachable';
+
+/**
+ * Every chain that ends on a detached node, as one tree with the window at the top.
+ * Both snapshots go in the same tree, so what grew can be read off any branch. Object
+ * ids can't do this job, because the browser forgets them between the two snapshots.
+ */
+class ChainTree {
+  /** Each branch's parent. Always a lower number than the branch itself, and 0 is the top. */
+  readonly parents: number[] = [0];
+  private readonly ids = new Map<string, number>();
+
+  has(parent: number, label: string): boolean {
+    return this.ids.has(`${parent} ${label}`);
+  }
+
+  branch(parent: number, label: string): number {
+    const key = `${parent} ${label}`;
+    let id = this.ids.get(key);
+    if (id === undefined) {
+      id = this.parents.length;
+      this.ids.set(key, id);
+      this.parents.push(parent);
+    }
+    return id;
+  }
+}
+
+/** Where a node's chain has got to in the tree. */
+interface Place {
+  id: number;
+  /** The last step added, so a linked list doesn't go one deeper for every item in it. */
+  label: string;
+  /** The names passed up by steps that don't show in a chain, like a closure's variable. */
+  carried: string;
+}
+
+const TOP: Place = { id: 0, label: '', carried: '' };
+
+/** The part of an edge that says where in your code it is, or nothing. */
+function edgeLabel(snapshot: HeapSnapshot, holder: number, edge: number): string {
+  const named = namedEdge(snapshot, holder, {
+    type: snapshot.edgeTypeOf(edge), name: snapshot.edgeName(edge),
+  });
+  return named ? `.${named.name}` : '';
+}
+
+function nodeLabel(snapshot: HeapSnapshot, node: number): string {
+  const name = describeNode(snapshot, node);
+  if (snapshot.nodeType(node) !== 'closure') return name;
+  // Two functions often share a name, or have none.
+  const at = snapshot.nodeLocation(node);
+  return at ? `${name}() ${at.url}:${at.line}:${at.column}` : `${name}()`;
+}
+
+const withoutNumbers = (label: string): string => label.replace(/\d+/g, '#');
+
+/** Counts the detached nodes at the end of each chain, adding the chains to the tree. */
+function countByChain(
+  snapshot: HeapSnapshot,
+  detachedNodes: number[],
+  chains: ChainTree,
+  which: 'baseline' | 'after',
+): HeldByChain {
+  const { holder, viaEdge, found } = snapshot.reachAll(detachedNodes, {
+    startAt: (node) => isWindow(snapshot, node),
+    // The same order of preference as the attempts in `pathForNode`.
+    rank: (node) =>
+      isDetachedGrouping(snapshot, node) ? 2 : snapshot.nodeType(node) === 'synthetic' ? 1 : 0,
+  });
+
+  const places = new Map<number, Place>();
+  // The same markup comes up once per row or per pass, and shortening it is the slow part.
+  const labels = new Map<string, string>();
+
+  const labelOf = (node: number): string => {
+    if (snapshot.nodeType(node) !== 'native') return nodeLabel(snapshot, node);
+    const name = snapshot.nodeName(node);
+    let label = labels.get(name);
+    if (label === undefined) labels.set(name, (label = nodeLabel(snapshot, node)));
+    return label;
+  };
+
+  const step = (from: Place, node: number, isLeaf: boolean): Place => {
+    const starts = holder[node] === node;
+    const edge = starts ? '' : edgeLabel(snapshot, holder[node]!, viaEdge[node]!);
+    const carried = from.carried + edge;
+    // An unnamed function has a location to tell it apart by, so it isn't skipped.
+    const skipped = isBookkeeping(snapshot, node) && snapshot.nodeType(node) !== 'closure';
+    if (skipped && !isLeaf) return { ...from, carried };
+
+    const name = labelOf(node);
+    const label = `${carried} ${name}`;
+    if (label === from.label) return { ...from, carried: '' };
+    // Chains that only differ by a number, like `rows[7]` and `rows[8]`, are counted
+    // together first. One leak would otherwise look like many that each grew by one.
+    const alike = withoutNumbers(label);
+    // So are ones that weren't there at the baseline, like `views.x7f` and `views.k2q`,
+    // since an app that makes up its own keys never uses the same one twice.
+    const known = which === 'baseline' || chains.has(from.id, alike);
+    const parent = known ? from.id : chains.branch(from.id, `new ${withoutNumbers(name)}`);
+    const branch = chains.branch(parent, alike);
+    return { id: alike === label ? branch : chains.branch(branch, label), label, carried: '' };
+  };
+
+  const placeOf = (node: number): Place => {
+    const pending: number[] = [];
+    let at = node;
+    let place = places.get(at);
+    while (!place) {
+      pending.push(at);
+      if (holder[at] === at) place = TOP;
+      else place = places.get((at = holder[at]!));
+    }
+    while (pending.length) {
+      const next = pending.pop()!;
+      place = step(place, next, false);
+      places.set(next, place);
+    }
+    return place;
+  };
+
+  const held: HeldByChain = new Map();
+  const add = (id: number, node: number): void => {
+    const className = detachedClassOf(snapshot, node)!;
+    let byChain = held.get(className);
+    if (!byChain) held.set(className, (byChain = new Map()));
+    const same = byChain.get(id);
+    if (same) same.count++;
+    else byChain.set(id, { count: 1, node });
+  };
+
+  for (const node of found) {
+    const from = holder[node] === node ? TOP : placeOf(holder[node]!);
+    add(step(from, node, true).id, node);
+  }
+  for (const node of detachedNodes) {
+    if (holder[node] === -1) add(chains.branch(0, NO_HOLDER), node);
+  }
+  return held;
+}
+
+/**
+ * A node from the chain that grew most, so a cache the page is meant to keep isn't blamed
+ * for a leak of the same kind of element. Follows the branch that grew most at each step.
+ * A steady leak is in the baseline too, after the warmup, so being new isn't enough to go on.
+ */
+function fastestGrowing(
+  chains: ChainTree,
+  before: Map<number, Held> | undefined,
+  now: Map<number, Held>,
+): number {
+  const { parents } = chains;
+  const own = new Int32Array(parents.length);
+  for (const [id, { count }] of now) own[id]! += count;
+  for (const [id, { count }] of before ?? []) own[id]! -= count;
+
+  // Branches come after their parents, so going backwards finishes each one before it's added on.
+  const total = own.slice();
+  const biggest = new Int32Array(parents.length);
+  for (let id = parents.length - 1; id > 0; id--) {
+    const parent = parents[id]!;
+    total[parent]! += total[id]!;
+    const best = biggest[parent]!;
+    // `>=`, so of two that grew the same, the one found first wins.
+    if (total[id]! > 0 && (!best || total[id]! >= total[best]!)) biggest[parent] = id;
+  }
+
+  let pick = 0;
+  for (let id = biggest[0]!; id; id = biggest[id]!) {
+    if (own[id]! > own[pick]!) pick = id;
+  }
+  // Only asked about a class that grew, so some branch of it did.
+  return now.get(pick)!.node;
+}
+
+export function pathForNode(after: HeapSnapshot, node: number): SoakRetainerHop[] {
   // Each attempt bans a shortcut that wins on hop count. The last allows anything.
   const attempts: Array<((holder: number) => boolean) | null> = [
     // V8's root buckets, like `(Global handles)`, usually closer than any route through the page.
@@ -373,7 +544,7 @@ export function diffDigest(
   after: HeapSnapshot,
   { outOfTime, limit = 'diagnoseTimeout' }: DiffOptions = {},
 ): SoakDiagnosis {
-  const now = countNames(after, false);
+  const now = countNames(after);
 
   const detached: SoakDetachedClass[] = [];
   for (const [className, count] of now.detached) {
@@ -385,13 +556,18 @@ export function diffDigest(
   detached.sort((a, b) => b.delta - a.delta);
 
   let ranOut = false;
+  let held: HeldByChain | null = null;
   for (const entry of detached.slice(0, RETAINER_PATHS)) {
     // Each walk covers the whole graph, so a big snapshot can run out of time partway.
     if (outOfTime?.()) {
       ranOut = true;
       break;
     }
-    entry.retainerPath = pathForClass(after, before.detachedIds, entry.className);
+    held ??= countByChain(after, now.detachedNodes, before.chains, 'after');
+    const node = fastestGrowing(
+      before.chains, before.held.get(entry.className), held.get(entry.className)!,
+    );
+    entry.retainerPath = pathForNode(after, node);
   }
 
   const objects: SoakGrowth[] = [];

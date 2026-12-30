@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test';
 import {
   buildRetainerPath,
   diffDigest,
+  diffSnapshots,
   digestBaseline,
   growthNameOf,
-  pathForClass,
+  pathForNode,
 } from '../../src/heap-analysis.js';
 import { detachedClassOf, HeapSnapshot, parseHeapSnapshot } from '../../src/heap-snapshot.js';
 import { ordinal, rawSnapshot, root, snapshot, type NodeSpec } from './snapshot-builder.js';
@@ -273,25 +274,16 @@ test.describe('buildRetainerPath', () => {
   });
 });
 
-test.describe('pathForClass', () => {
-  test('falls back to a node the baseline had when every one of them is old', () => {
-    const graph: Record<string, NodeSpec> = {
-      root: { ...root, edges: [['element', 1, 'window']] },
-      window: { type: 'native', name: 'Window / https://example.test', edges: [['property', 'kept', 'leaf']] },
-      leaf: { type: 'native', name: '<li>', id: 77, detached: true },
-    };
-    const heap = snapshot(graph);
-    const path = pathForClass(heap, new Map([['Detached <li>', new Set([77])]]), 'Detached <li>');
-    expect(path.at(-1)).toEqual({ node: '<li>' });
-  });
+test.describe('pathForNode', () => {
+  const chainTo = (graph: Record<string, NodeSpec>, key: string) =>
+    pathForNode(snapshot(graph), ordinal(graph, key));
 
-  test('a class the snapshot does not have, or cannot reach, has no path', () => {
-    const heap = snapshot({
+  test('a node nothing leads to has no path', () => {
+    const graph: Record<string, NodeSpec> = {
       root,
       island: { type: 'native', name: '<li>', detached: true },
-    });
-    expect(pathForClass(heap, new Map(), 'Detached <p>')).toEqual([]);
-    expect(pathForClass(heap, new Map(), 'Detached <li>')).toEqual([]);
+    };
+    expect(chainTo(graph, 'island')).toEqual([]);
   });
 
   test('takes a path through V8’s own roots when there is no other', () => {
@@ -300,7 +292,7 @@ test.describe('pathForClass', () => {
       handles: { type: 'synthetic', name: '(Global handles)', edges: [['element', 0, 'leaf']] },
       leaf: { type: 'native', name: '<li>', detached: true },
     };
-    expect(pathForClass(snapshot(graph), new Map(), 'Detached <li>')).toEqual([{ node: '<li>' }]);
+    expect(chainTo(graph, 'leaf')).toEqual([{ node: '<li>' }]);
   });
 
   // Chrome 158's chain for a listener left on the window. The root only links to
@@ -330,7 +322,7 @@ test.describe('pathForClass', () => {
   };
 
   test('starts at the window when the root has no link to it', () => {
-    expect(pathForClass(snapshot(newerChrome), new Map(), 'Detached <section>')).toEqual([
+    expect(chainTo(newerChrome, 'drawer')).toEqual([
       { node: 'Window' },
       { node: 'EventListener' },
       { node: 'onResize', kind: 'closure', edge: { type: 'context', name: 'root' } },
@@ -355,7 +347,7 @@ test.describe('pathForClass', () => {
       },
       leaf: { type: 'native', name: '<li>', detached: true },
     };
-    expect(pathForClass(snapshot(graph), new Map(), 'Detached <li>')).toEqual([
+    expect(chainTo(graph, 'leaf')).toEqual([
       { node: 'Window', edge: { type: 'property', name: 'lastPanel' } },
       { node: '<li>' },
     ]);
@@ -371,7 +363,7 @@ test.describe('pathForClass', () => {
       step: { type: 'native', name: 'blink::UndoStep', edges: [['element', 2, 'leaf']] },
       leaf: { type: 'native', name: '<p>', detached: true },
     };
-    expect(pathForClass(snapshot(graph), new Map(), 'Detached <p>')).toEqual([
+    expect(chainTo(graph, 'leaf')).toEqual([
       { node: 'Window' },
       { node: 'HTMLDocument' },
       { node: 'UndoStack', kind: 'browser' },
@@ -386,7 +378,7 @@ test.describe('pathForClass', () => {
       group: { type: 'native', name: 'Detached DOM tree / 1 entries', edges: [['element', 0, 'leaf']] },
       leaf: { type: 'native', name: '<li>', detached: true },
     };
-    expect(pathForClass(snapshot(graph), new Map(), 'Detached <li>')).toEqual([
+    expect(chainTo(graph, 'leaf')).toEqual([
       { node: 'Detached DOM tree / 1 entries', kind: 'browser' },
       { node: '<li>' },
     ]);
@@ -412,5 +404,155 @@ test.describe('diffDigest', () => {
       { className: 'Detached <li>', baseline: 0, after: 2, delta: 2, retainerPath: [] },
     ]);
     expect(diagnosis.note).toBe("Diagnosis ran past the test's timeout, so not every chain was walked.");
+  });
+});
+
+test.describe('which node stands for a class', () => {
+  type Edges = NonNullable<NodeSpec['edges']>;
+
+  /** A window holding `cached` sections in an array and `leaked` ones through resize listeners. */
+  function page({ cached = 0, leaked = 0 }: { cached?: number; leaked?: number }) {
+    const graph: Record<string, NodeSpec> = {
+      root: { ...root, edges: [['element', 1, 'window']] },
+      window: { type: 'native', name: 'Window / https://example.test' },
+      cache: { type: 'object', name: 'Array' },
+    };
+    const windowEdges: Edges = [['property', 'keptOnPurpose', 'cache']];
+    const cacheEdges: Edges = [];
+    for (let i = 0; i < cached; i++) {
+      graph[`kept${i}`] = { type: 'native', name: '<section>', detached: true };
+      cacheEdges.push(['element', i, `kept${i}`]);
+    }
+    for (let i = 0; i < leaked; i++) {
+      graph[`listener${i}`] = { type: 'native', name: 'EventListener', edges: [['element', 1, `fn${i}`]] };
+      graph[`fn${i}`] = { type: 'closure', name: 'onResize', edges: [['context', 'panel', `gone${i}`]] };
+      graph[`gone${i}`] = { type: 'native', name: '<section>', detached: true, edges: [['element', 1, `text${i}`]] };
+      graph[`text${i}`] = { type: 'native', name: '<p>', detached: true };
+      windowEdges.push(['element', 10 + i, `listener${i}`]);
+    }
+    graph.window!.edges = windowEdges;
+    graph.cache!.edges = cacheEdges;
+    return snapshot(graph);
+  }
+
+  const chainOf = (before: HeapSnapshot, after: HeapSnapshot, className = 'Detached <section>') =>
+    diffSnapshots(before, after).detached
+      .find((d) => d.className === className)!
+      .retainerPath.map((hop) => hop.node + (hop.edge ? `.${hop.edge.name}` : ''));
+
+  const LISTENER = ['Window', 'EventListener', 'onResize.panel', '<section>'];
+
+  test('leaves a cache the page keeps alone, and names the listener that leaked', () => {
+    expect(chainOf(page({ cached: 1 }), page({ cached: 1, leaked: 6 }))).toEqual(LISTENER);
+  });
+
+  test('finds a steady leak that was already going at the baseline', () => {
+    expect(chainOf(page({ cached: 20, leaked: 5 }), page({ cached: 20, leaked: 11 }))).toEqual(LISTENER);
+  });
+
+  test('goes by which grew most when the cache grew a little too', () => {
+    expect(chainOf(page({ cached: 1, leaked: 5 }), page({ cached: 3, leaked: 11 }))).toEqual(LISTENER);
+    expect(chainOf(page({ cached: 1, leaked: 5 }), page({ cached: 9, leaked: 7 }))).toEqual([
+      // The first slot that was empty at the baseline.
+      'Window.keptOnPurpose', 'Array.1', '<section>',
+    ]);
+  });
+
+  test('gives what is inside a leaked element the same chain, one step longer', () => {
+    expect(chainOf(page({ cached: 1 }), page({ cached: 1, leaked: 6 }), 'Detached <p>'))
+      .toEqual([...LISTENER, '<p>']);
+  });
+
+  /** One window property per section. */
+  function globals(names: string[], more: Record<string, NodeSpec> = {}, edges: Edges = []) {
+    const graph: Record<string, NodeSpec> = {
+      root: { ...root, edges: [['element', 1, 'window']] },
+      window: {
+        type: 'native',
+        name: 'Window / https://example.test',
+        edges: [...names.map((name): Edges[number] => ['property', name, name]), ...edges],
+      },
+      ...more,
+    };
+    for (const name of names) graph[name] = { type: 'native', name: '<section>', detached: true };
+    return snapshot(graph);
+  }
+
+  test('counts globals that only differ by a number, or are all new, as one leak', () => {
+    const cache = (size: number): [Record<string, NodeSpec>, Edges] => {
+      const items = Array.from({ length: size }, (_, i) => `item${i}`);
+      return [{
+        cache: { type: 'object', name: 'Set', edges: items.map((key): Edges[number] => ['internal', key, key]) },
+        ...Object.fromEntries(items.map((key) => [key, { type: 'native', name: '<section>', detached: true }])),
+      }, [['property', 'cache', 'cache']]];
+    };
+    expect(chainOf(globals([], ...cache(1)), globals(['cb_1', 'cb_2', 'cb_3'], ...cache(3))))
+      .toEqual(['Window.cb_1', '<section>']);
+    expect(chainOf(globals(['cb_qk'], ...cache(1)), globals(['cb_qk', 'cb_xf', 'cb_az', 'cb_pd'], ...cache(3))))
+      .toEqual(['Window.cb_xf', '<section>']);
+  });
+
+  test('tells apart two functions with the same name by where they are defined', () => {
+    const listeners = (kept: number, leaked: number): HeapSnapshot => {
+      const graph: Record<string, NodeSpec> = {
+        root: { ...root, edges: [['element', 1, 'window']] },
+        window: { type: 'native', name: 'Window / https://example.test' },
+        script: { type: 'hidden', name: 'system / Script / https://example.test/app.js' },
+      };
+      const edges: Edges = [];
+      const add = (key: string, line: number): void => {
+        graph[key] = {
+          type: 'closure', name: '', location: { script: 'script', line, column: 0 },
+          edges: [['context', 'el', `${key}-el`]],
+        };
+        graph[`${key}-el`] = { type: 'native', name: '<section>', detached: true };
+        edges.push(['element', edges.length, key]);
+      };
+      for (let i = 0; i < kept; i++) add(`kept${i}`, 9);
+      for (let i = 0; i < leaked; i++) add(`leaked${i}`, 19);
+      graph.window!.edges = edges;
+      return snapshot(graph);
+    };
+    const [section] = diffSnapshots(listeners(3, 0), listeners(3, 4)).detached;
+    expect(section!.retainerPath.at(-2)!.location!.line).toBe(20);
+  });
+
+  test('follows a linked list to the item nearest the root', () => {
+    const list = (length: number): HeapSnapshot => {
+      const graph: Record<string, NodeSpec> = {
+        root: { ...root, edges: [['element', 1, 'window']] },
+        window: { type: 'native', name: 'Window / https://example.test', edges: [['property', 'list', 'item0']] },
+      };
+      for (let i = 0; i < length; i++) {
+        graph[`item${i}`] = {
+          type: 'object', name: 'Item',
+          edges: [['property', 'el', `el${i}`], ...(i + 1 < length ? [['property', 'next', `item${i + 1}`] as Edges[number]] : [])],
+        };
+        graph[`el${i}`] = { type: 'native', name: '<section>', detached: true };
+      }
+      return snapshot(graph);
+    };
+    expect(chainOf(list(2), list(9))).toEqual(['Window.list', 'Item.el', '<section>']);
+  });
+
+  test('prints no chain when most of the growth is in nodes nothing leads to', () => {
+    const island = { type: 'native', name: '<section>', detached: true };
+    expect(chainOf(globals([]), globals(['lastPanel'], { a: island, b: island }))).toEqual([]);
+  });
+
+  test('counts what only V8’s roots or DevTools’ grouping node lead to', () => {
+    const graph = (size: number): HeapSnapshot => {
+      const items = Array.from({ length: size }, (_, i) => `item${i}`);
+      const toItems = items.map((key, i): Edges[number] => ['element', i, key]);
+      return snapshot({
+        root: { ...root, edges: [['element', 1, 'group'], ['element', 2, 'handles']] },
+        group: { type: 'native', name: 'Detached DOM tree / 9 entries', edges: [...toItems, ['element', 99, 'grouped']] },
+        handles: { type: 'synthetic', name: '(Global handles)', edges: toItems },
+        grouped: { type: 'native', name: '<nav>', detached: true },
+        ...Object.fromEntries(items.map((key) => [key, { type: 'native', name: '<section>', detached: true }])),
+      });
+    };
+    // The handles are tried before the grouping node, which is only there to hold them all.
+    expect(chainOf(graph(1), graph(4))).toEqual(['<section>']);
   });
 });

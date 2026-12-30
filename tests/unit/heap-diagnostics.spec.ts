@@ -204,3 +204,43 @@ test('a snapshot too big to read is left unread, with the reason', async () => {
   expect(diagnosis.note).toMatch(/^Diagnosis stopped: a snapshot of 1048576MB is over the/);
   expect(fs.readdirSync(dir)).toEqual([]);
 });
+
+test.describe('object ids', () => {
+  const DISABLE = 'HeapProfiler.disable';
+  const TAKE = 'HeapProfiler.takeHeapSnapshot';
+
+  test('are dropped straight after each snapshot, since keeping them slows the page', async () => {
+    const cdp = cdpForRun();
+    const heap = new HeapDiagnostics(cdp.asSession(), { label: 'ids', timeoutMs: 60_000 });
+    await fullRun(heap);
+    expect(cdp.sent.filter((m) => m === TAKE || m === DISABLE)).toEqual([TAKE, DISABLE, TAKE, DISABLE]);
+  });
+
+  test('are kept with keepSnapshots, so DevTools can compare the two files', async () => {
+    const { testInfo } = fakeTestInfo(dir);
+    const cdp = cdpForRun();
+    const heap = new HeapDiagnostics(cdp.asSession(), {
+      label: 'ids', timeoutMs: 60_000, keepSnapshots: true, testInfo,
+    });
+    await fullRun(heap);
+    expect(cdp.sent).not.toContain(DISABLE);
+  });
+
+  test('are dropped after a snapshot that ran out of time, without waiting for it', async () => {
+    const cdp = cdpForRun();
+    cdp.handlers[TAKE] = () => new Promise(() => { });
+    cdp.handlers[DISABLE] = () => new Promise(() => { });
+    const heap = new HeapDiagnostics(cdp.asSession(), { label: 'slow', timeoutMs: 20 });
+    expect((await fullRun(heap)).note).toContain('ran past diagnoseTimeout');
+    expect(cdp.sent).toContain(DISABLE);
+  });
+
+  test('a page that closes before they are dropped does not lose the snapshot', async () => {
+    const cdp = cdpForRun();
+    cdp.handlers[DISABLE] = () => Promise.reject(new Error('Target closed'));
+    const heap = new HeapDiagnostics(cdp.asSession(), { label: 'closed', timeoutMs: 60_000 });
+    const diagnosis = await fullRun(heap);
+    expect(diagnosis.note).toBeUndefined();
+    expect(diagnosis.detached.length).toBeGreaterThan(0);
+  });
+});
