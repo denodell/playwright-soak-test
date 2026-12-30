@@ -197,6 +197,8 @@ test.setTimeout(2 * 60 * 60 * 1000);
 test.use({ soakOptions: { passes: 10_000 } });
 ```
 
+If your flow opens a popup, a new page or an iframe, keep an eye on what else you call on `page.clock`. Playwright replays every call you've made in each new document, so a run gets slower as they add up. After pass 200, `runFor()` calls are merged into one, including the ones in your flow. Calls like `setSystemTime()` and `fastForward()` aren't, and neither are any made on a remote browser.
+
 Long runs print their progress every 30 seconds:
 
 ```
