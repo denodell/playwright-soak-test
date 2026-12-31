@@ -1,4 +1,5 @@
 import type { CDPSession, Page } from '@playwright/test';
+import type { SoakCounts } from './stats.js';
 import type { SoakMetrics } from './types.js';
 
 const sessions = new WeakMap<Page, CDPSession>();
@@ -54,23 +55,34 @@ async function currentMetrics(cdp: CDPSession): Promise<SoakMetrics> {
   };
 }
 
+/**
+ * Collects, then reads. A count above `baseline` gets more collections, in case it
+ * includes something that hasn't been freed yet.
+ *
+ * A real leak never comes back down to the baseline, so that alone would give each
+ * of its readings every collection, and on a big page each one is slow. With
+ * `expected`, a reading that matches it exactly stops there, even after one collection.
+ */
 export async function readMetrics(
   cdp: CDPSession,
-  options: { gcPasses: number; baseline?: SoakMetrics },
+  options: { gcPasses: number; baseline?: SoakMetrics; expected?: SoakCounts | undefined },
 ): Promise<SoakMetrics> {
   await updateLayout(cdp);
 
+  const { gcPasses, baseline, expected } = options;
   // I found React apps need this garbage collection to happen twice
-  for (let i = 0; i < options.gcPasses; i++) {
+  let collections = expected ? Math.min(1, gcPasses) : gcPasses;
+  for (let i = 0; i < collections; i++) {
     await cdp.send('HeapProfiler.collectGarbage');
   }
 
   let metrics = await currentMetrics(cdp);
-  const { baseline } = options;
-  if (!baseline || options.gcPasses === 0) return metrics;
+  if (!baseline || gcPasses === 0) return metrics;
 
-  for (let i = 0; i < EXTRA_COLLECTIONS; i++) {
-    if (metrics.nodes <= baseline.nodes && metrics.listeners <= baseline.listeners) break;
+  for (; collections < gcPasses + EXTRA_COLLECTIONS; collections++) {
+    if (metrics.nodes === expected?.nodes && metrics.listeners === expected.listeners) break;
+    const above = metrics.nodes > baseline.nodes || metrics.listeners > baseline.listeners;
+    if (collections >= gcPasses && !above) break;
     await cdp.send('HeapProfiler.collectGarbage');
     metrics = await currentMetrics(cdp);
   }

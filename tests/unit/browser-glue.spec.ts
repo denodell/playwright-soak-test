@@ -76,6 +76,35 @@ test.describe('the CDP session', () => {
       await readMetrics(cdp.asSession(), { gcPasses: 0, baseline });
       expect(collections(cdp)).toBe(0);
     });
+
+    test('stops after one collection when both counts are what was expected', async () => {
+      const cdp = new FakeCdp().metrics(counts([300, 9]));
+      const expected = { nodes: 300, listeners: 9 };
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline, expected })).nodes).toBe(300);
+      expect(collections(cdp)).toBe(1);
+    });
+
+    test('keeps collecting until both counts are what was expected', async () => {
+      const cdp = new FakeCdp().metrics(counts([503, 9], [300, 10], [300, 9]));
+      const expected = { nodes: 300, listeners: 9 };
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline, expected })).listeners).toBe(9);
+      expect(collections(cdp)).toBe(3);
+    });
+
+    test('is not trusted for being lower than expected', async () => {
+      // Growth can stop on the very pass that leaves something slow to free.
+      const cdp = new FakeCdp().metrics(counts([400, 4], [260, 4]));
+      const expected = { nodes: 460, listeners: 4 };
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline, expected })).nodes).toBe(260);
+      expect(collections(cdp)).toBe(5);
+    });
+
+    test('gets its usual two collections when it is below the baseline but not as expected', async () => {
+      const cdp = new FakeCdp().metrics(counts([50, 4], [20, 4]));
+      const expected = { nodes: 20, listeners: 4 };
+      expect((await readMetrics(cdp.asSession(), { gcPasses: 2, baseline, expected })).nodes).toBe(20);
+      expect(collections(cdp)).toBe(2);
+    });
   });
 
   test('a layout update that fails does not stop the reading', async () => {

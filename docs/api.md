@@ -147,4 +147,6 @@ Every run returns a `SoakResult`, and `SoakLeakError` has the same object on its
 
 `perPass` is the slope of the line fitted through the readings, and `total` is the last reading minus the baseline. `r2` is how well that line fits, and `shape` says how the count grew: `flat`, `linear`, `step`, `settled` or `noisy`. A `step` trend also has `stepAtPass`, the pass where the jump happened.
 
+Unless you set `gcPasses`, most of the readings between the first and last are taken after one garbage collection. `heap` can occasionally read a few percent high in those. The first and last always get more, and `total` and `heapThresholdPercent` use only those two.
+
 `diagnosis` is what the heap snapshots found. It's only there on a run that failed, or on one with `diagnose: 'always'`. `detached` is sorted largest first, so the `<div>` and `<span>` inside the drawer come before the `<section>` shown here. `diagnosis.snapshots` has the paths to the two snapshot files when `keepSnapshots` is on, and `diagnosis.note` says why the diagnosis stopped, if it did. [How the diagnosis works](diagnosis.md) explains the rest.
