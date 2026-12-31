@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A README section on a Chromium flag that makes clicks faster on small pages, and when not to use it
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

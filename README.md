@@ -203,6 +203,25 @@ Long runs print their progress every 30 seconds:
 [playwright-soak-test] the dashboard drawer does not leak: 4,000/10,000 passes, 12m, nodes +0, listeners +1
 ```
 
+## Faster clicks
+
+Before each click, Playwright waits for the element to hold still for two animation frames. On a small page, that waiting can be most of the run. A Chromium flag shortens it:
+
+```ts
+launchOptions: {
+  args: [...soakLaunchOptions.args, '--disable-frame-rate-limit'],
+},
+```
+
+With it, 200 passes over the demo app in this repo take 10 seconds instead of 16, and the counts are the same. On a large page, where garbage collection takes most of the time, it makes no real difference.
+
+Leave it out if:
+
+- Your flow clicks something that moves with a CSS transition, like a button in a drawer that slides in. With transitions of 250 to 350ms, those clicks took twice as long with the flag. If your CSS turns transitions off for `prefers-reduced-motion`, set `contextOptions: { reducedMotion: 'reduce' }` next to `launchOptions` and this stops being a problem.
+- You set `clock: false`. Your app's own animation loops then run on real frames, so a change in the frame rate could change the counts.
+
+These timings are from Linux. Do one run with the flag and one without, and keep it if the run is quicker and the counts match.
+
 ## Limitations
 
 - The counts vary a little from run to run, so run soak tests nightly rather than on every pull request. `workers: 1` and `retries: 0` give each run a browser to itself.
