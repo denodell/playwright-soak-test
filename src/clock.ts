@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { mergeClockScripts } from './clock-scripts.js';
 
 export const SOAK_START = new Date();
 
@@ -28,6 +29,7 @@ export async function pauseSoakClock(page: Page): Promise<void> {
 }
 
 export async function advanceSoakClock(page: Page, ms: number): Promise<void> {
+  await mergeClockScripts(page);
   await page.clock.runFor(ms);
 }
 

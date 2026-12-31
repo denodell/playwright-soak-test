@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Fix long runs getting slower with every pass when the flow opens a popup, a new page or an iframe. Playwright replays every clock call in each new document, so after pass 200 the `runFor()` calls are merged into one. Shorter runs, remote browsers, and Playwright versions where this isn't possible work as before
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
