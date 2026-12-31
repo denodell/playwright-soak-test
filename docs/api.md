@@ -147,4 +147,8 @@ Every run returns a `SoakResult`, and `SoakLeakError` has the same object on its
 
 `perPass` is the slope of the line fitted through the readings, and `total` is the last reading minus the baseline. `r2` is how well that line fits, and `shape` says how the count grew: `flat`, `linear`, `step`, `settled` or `noisy`. A `step` trend also has `stepAtPass`, the pass where the jump happened.
 
+`responseTimeouts` is the number of passes where no response matched `waitForResponse`, whether the pass waited for the full `waitForResponseTimeout` or moved on early because the page had no requests on the way. If it equals `passes`, nothing matched in the whole run, and the run prints a warning, because the pattern probably has a typo.
+
+A pass can miss a response if the page starts the request more than 250ms after the clock stops, for a reason the run can't see, like `scheduler.postTask()` with a delay or a message from a WebSocket. The next pass picks that response up. The baseline and the last reading still wait long enough to include it, so it doesn't change how much the counts grew.
+
 `diagnosis` is what the heap snapshots found. It's only there on a run that failed, or on one with `diagnose: 'always'`. `detached` is sorted largest first, so the `<div>` and `<span>` inside the drawer come before the `<section>` shown here. `diagnosis.snapshots` has the paths to the two snapshot files when `keepSnapshots` is on, and `diagnosis.note` says why the diagnosis stopped, if it did. [How the diagnosis works](diagnosis.md) explains the rest.

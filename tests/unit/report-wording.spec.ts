@@ -317,7 +317,7 @@ test.describe('the report around it', () => {
     );
     // With no reading of the virtual clock, it works the time out from the passes.
     expect(report).toContain('200 passes x 18s of virtual time = 1h of app time.');
-    expect(report).toContain('3 waits for a response timed out');
+    expect(report).toContain('3 passes got no matching response');
     expect(report).toContain('Chromium was started without `--expose-gc`');
   });
 

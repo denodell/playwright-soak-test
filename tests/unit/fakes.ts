@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { CDPSession, Page, TestInfo } from '@playwright/test';
 
 type Handler = (params?: Record<string, unknown>) => unknown;
@@ -66,15 +67,25 @@ export interface FakePage {
   cdp: FakeCdp;
   sessionsOpened: () => number;
   clockCalls: string[];
+  /** Fires the page's `request` events, and counts who's listening. */
+  events: EventEmitter;
 }
 
 /** A page with just enough of Playwright's API for the soak runner, the clock and CDP. */
 export function fakePage({
   evaluate = async () => true,
   cdp = new FakeCdp(),
-}: { evaluate?: (fn: unknown) => Promise<unknown>; cdp?: FakeCdp } = {}): FakePage {
+  waitForResponse = async () => {
+    throw new Error('timed out');
+  },
+}: {
+  evaluate?: (fn: unknown) => Promise<unknown>;
+  cdp?: FakeCdp;
+  waitForResponse?: (...args: Parameters<Page['waitForResponse']>) => Promise<unknown>;
+} = {}): FakePage {
   let opened = 0;
   const clockCalls: string[] = [];
+  const events = new EventEmitter();
   const page = {
     context: () => ({
       newCDPSession: async () => {
@@ -88,11 +99,12 @@ export function fakePage({
       pauseAt: async () => void clockCalls.push('pauseAt'),
       runFor: async (ms: number) => void clockCalls.push(`runFor ${ms}`),
     },
-    waitForResponse: async () => {
-      throw new Error('timed out');
-    },
+    waitForResponse,
+    on: (name: string, listener: () => void) => void events.on(name, listener),
+    off: (name: string, listener: () => void) => void events.off(name, listener),
+    workers: () => [],
   };
-  return { page: page as unknown as Page, cdp, sessionsOpened: () => opened, clockCalls };
+  return { page: page as unknown as Page, cdp, sessionsOpened: () => opened, clockCalls, events };
 }
 
 export interface FakeTestInfo {

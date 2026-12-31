@@ -484,8 +484,8 @@ function notes(result: SoakResult): string[] {
 
   if (result.responseTimeouts > 0) {
     lines.push(
-      `${formatCount(result.responseTimeouts)} waits for a response timed out, so those passes` +
-      ' did less work than the rest.',
+      `${formatCount(result.responseTimeouts)} passes got no matching response, so they did less` +
+      ' work than the rest.',
     );
   }
 

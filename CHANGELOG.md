@@ -2,6 +2,16 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A warning when no response matches `waitForResponse` in the whole run, which usually means the pattern has a typo
+
+### Changed
+
+- With `waitForResponse` set, a pass that sends no request, or whose request fails, moves on once the page's requests have stopped, instead of waiting for the full `waitForResponseTimeout`. It still counts in `responseTimeouts`
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
